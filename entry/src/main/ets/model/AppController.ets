@@ -16,8 +16,10 @@ import {
   checkServerKey,
   DEFAULT_ID_PORT,
   DEFAULT_RELAY_PORT,
-  serverIdentity
+  serverIdentity,
+  serverMatchesSaved
 } from '../util/ServerAddress';
+import type { ServerEndpoints } from '../util/ServerAddress';
 import { parseTarget } from '../util/TargetParser';
 import type { ParsedTarget } from '../util/TargetParser';
 import { DeviceRecord, ServerConfigData, SessionInfo } from './Models';
@@ -145,7 +147,9 @@ export class AppController {
     // Push whatever the owner saved (or an empty custom config) so the kernel never keeps
     // a server of its own. An empty id server is refused by connect() until it is set.
     this.adapter.applyServerConfig(this.server.idServer, this.server.relayServer, this.server.apiServer, this.server.key);
-    this.refreshWarning();
+    if (this.warning.length === 0) {
+      this.refreshWarning();
+    }
   }
 
   missingServerFields(): string[] {
@@ -189,9 +193,13 @@ export class AppController {
 
     const applied = this.adapter.applyServerConfig(normalized.idServer, normalized.relayServer,
       normalized.apiServer, normalized.key);
-    const native = this.adapter.readServerConfig();
-    if (native.usingPublicServer || applied.usingPublicServer) {
-      return '内核没有采用该服务器，仍指向公共服务器；配置未保存';
+    const expected: ServerEndpoints = {
+      idServer: normalized.idServer,
+      relayServer: normalized.relayServer,
+      key: normalized.key
+    };
+    if (!applied.ok || !this.kernelReports(expected)) {
+      return '内核没有采用该服务器（回读与填写不一致），配置未保存；请核对地址、端口与公钥';
     }
     if (!this.store.saveServer(normalized)) {
       return '保存失败：本地存储不可用，上一次有效配置已保留';
@@ -200,10 +208,7 @@ export class AppController {
     if (this.listener !== undefined) {
       this.listener.onServerChanged(normalized);
     }
-    this.warning = applied.ok ? '' : '内核未确认该服务器配置，连接时可能失败。';
-    if (!keyCheck.warning.length && this.warning.length === 0) {
-      return '';
-    }
+    this.warning = keyCheck.warning;
     return '';
   }
 
@@ -231,12 +236,13 @@ export class AppController {
       }
       const applied = this.adapter.applyServerConfig(this.server.idServer, this.server.relayServer,
         this.server.apiServer, this.server.key);
-      const native = this.adapter.readServerConfig();
-      if (native.usingPublicServer || applied.usingPublicServer) {
-        return '内核仍指向公共服务器，已阻止按 ID 连接；请检查设置中的服务器地址与公钥';
-      }
-      if (native.idServer.length > 0 && native.idServer.toLowerCase() !== this.server.idServer.toLowerCase()) {
-        return '内核没有采用已保存的 ID 服务器，已阻止连接；请重新保存设置';
+      const expected: ServerEndpoints = {
+        idServer: this.server.idServer,
+        relayServer: this.server.relayServer,
+        key: this.server.key
+      };
+      if (!applied.ok || !this.kernelReports(expected)) {
+        return '内核没有采用已保存的服务器（回读与保存不一致），已阻止按 ID 连接；请重新保存设置并核对地址、端口与公钥';
       }
     }
     const options: SessionStartOptions = {
@@ -473,10 +479,39 @@ export class AppController {
     return prefix + '：' + detail;
   }
 
+  /**
+   * Fails closed. The kernel's own usingPublicServer flag is not trusted: the upstream client
+   * hard-codes it to false, so the read-back server has to equal what the owner saved.
+   */
+  private kernelReports(expected: ServerEndpoints): boolean {
+    const native = this.adapter.readServerConfig();
+    if (native.usingPublicServer) {
+      return false;
+    }
+    const reported: ServerEndpoints = {
+      idServer: native.idServer,
+      relayServer: native.relayServer,
+      key: native.key
+    };
+    return serverMatchesSaved(reported, expected);
+  }
+
   private refreshWarning(): void {
     const native = this.adapter.readServerConfig();
     if (native.usingPublicServer) {
       this.warning = '内核报告正在使用公共服务器：按 ID 连接已被阻止，请先在设置中填写自建服务器。';
+      return;
+    }
+    if (this.missingServerFields().length > 0) {
+      return;
+    }
+    const expected: ServerEndpoints = {
+      idServer: this.server.idServer,
+      relayServer: this.server.relayServer,
+      key: this.server.key
+    };
+    if (!this.kernelReports(expected)) {
+      this.warning = '内核回读的服务器与已保存的不一致：按 ID 连接会被阻止，请重新保存设置。';
     }
   }
 

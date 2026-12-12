@@ -57,9 +57,10 @@
 | 适配层、状态机、界面 | 已编译 | `adapter/`、`model/`、`view/`、`pages/` 共 9 个文件 |
 | 首批 ArkTS 编译错误 | 已修复 | 11 条，见 `DECISIONS.md` |
 | 调试 HAP 构建 | 已通过 | BUILD SUCCESSFUL，成员见上表 |
-| 逻辑单测 | 已通过 | 55 项全绿（修复后复跑） |
+| 逻辑单测 | 已通过 | 58 项全绿（修复后复跑） |
 | 源码静态自检 | 已通过 | `python tools/check_sources.py`，23/23（修复后复跑） |
 | HAR 导入核对 | 已完成 | 适配层 18 个导入名与签名逐项对照 `package/libs/index.d.ts`，全部匹配 |
+| 内核接口契约核对 | 已完成 | 与参考副本的上游调用点逐项比对：会话 ID 解析、连接选项、登录载荷、鼠标与按键载荷、服务器配置字段全部一致；查出 `usingPublicServer` 不能作为守卫依据 |
 | ArkTS 禁用语法扫描 | 已通过 | `any`、`var`、`for…in`、`apply/call/bind`、`delete`、动态下标赋值均无命中 |
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 构建脚本 | 已新增 | `tools/build_hap.ps1`：构建、列出 HAP、有签名时用 `hap-sign-tool verify-app` 校验 |
@@ -69,7 +70,7 @@
 
 ⟦FENCE⟧text
 node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
-tests 55 / pass 55 / fail 0
+tests 58 / pass 58 / fail 0
 
 python tools/check_sources.py
 23/23 files passed
@@ -90,7 +91,7 @@ BUILD SUCCESSFUL in 3 s 170 ms
 | 编号 | 状态 | 说明 |
 |---|---|---|
 | B1 独立构建与加载 | 构建已完成，真机待验证 | 不含参考副本的独立目录、仅用声明依赖完成干净构建；HAP 含 arm64-v8a 内核库。启动与初始化无缺失符号需真机确认 |
-| B2 配置与认证 | 待验证 | 公共服务器守卫与认证流程已编译；`usingPublicServer` 可靠性未核实 |
+| B2 配置与认证 | 待验证 | 公共服务器守卫已改为失败即阻止：保存与按 ID 连接都要求内核回读的 ID 服务器、中继服务器、公钥与已保存值一致；认证流程已编译 |
 | B3 画面 | 待验证 | 表面绑定、缩放与渲染尺寸已编译 |
 | B4 输入 | 待验证 | 键鼠与文本发送已编译，未在远端验证 |
 | B5 释放与重连 | 待验证 | `releaseAll` 与会话清理已编译 |

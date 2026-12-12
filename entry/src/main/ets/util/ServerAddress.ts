@@ -124,3 +124,43 @@ export function fnv1aHex(text: string): string {
 export function serverIdentity(idServer: string, key: string): string {
   return idServer.trim().toLowerCase() + '#' + fnv1aHex(key.trim());
 }
+
+/** Host and port of an address, or an empty string when it cannot be parsed. */
+export function endpointIdentity(address: string, defaultPort: number): string {
+  const check = checkServerAddress(address, defaultPort, true, '');
+  if (!check.ok) {
+    return '';
+  }
+  return check.host.toLowerCase() + ':' + check.port;
+}
+
+/** Key identity that ignores transport differences: whitespace, base64 variant and padding. */
+export function keyIdentity(key: string): string {
+  return (key ?? '').trim().replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+}
+
+export interface ServerEndpoints {
+  idServer: string;
+  relayServer: string;
+  key: string;
+}
+
+/**
+ * Fails closed: true only when the kernel reports back the same ID server, relay server and key
+ * that the owner saved. An empty or unparsable read-back counts as a mismatch.
+ */
+export function serverMatchesSaved(reported: ServerEndpoints, saved: ServerEndpoints): boolean {
+  const reportedId = endpointIdentity(reported.idServer, DEFAULT_ID_PORT);
+  const savedId = endpointIdentity(saved.idServer, DEFAULT_ID_PORT);
+  if (reportedId.length === 0 || reportedId !== savedId) {
+    return false;
+  }
+  const reportedRelay = endpointIdentity(reported.relayServer, DEFAULT_RELAY_PORT);
+  const savedRelay = endpointIdentity(saved.relayServer, DEFAULT_RELAY_PORT);
+  if (reportedRelay.length === 0 || reportedRelay !== savedRelay) {
+    return false;
+  }
+  const reportedKey = keyIdentity(reported.key);
+  const savedKey = keyIdentity(saved.key);
+  return reportedKey.length > 0 && reportedKey === savedKey;
+}

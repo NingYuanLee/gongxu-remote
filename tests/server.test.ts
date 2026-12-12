@@ -6,7 +6,10 @@ import {
   checkApiServer,
   checkServerAddress,
   checkServerKey,
-  serverIdentity
+  endpointIdentity,
+  keyIdentity,
+  serverIdentity,
+  serverMatchesSaved
 } from '../entry/src/main/ets/util/ServerAddress';
 
 test('id and relay servers get their own default ports', () => {
@@ -60,4 +63,36 @@ test('server identity changes with the key', () => {
   assert.notEqual(a, c);
   assert.equal(a, serverIdentity('203.0.113.5:21116', 'key-a'));
   assert.ok(!a.includes('key-a'));
+});
+
+test('endpoint identity ignores scheme, case and the default port', () => {
+  assert.equal(endpointIdentity('https://ID.Example.com', DEFAULT_ID_PORT), 'id.example.com:21116');
+  assert.equal(endpointIdentity(' id.example.com:21116 ', DEFAULT_ID_PORT), 'id.example.com:21116');
+  assert.equal(endpointIdentity('203.0.113.5:21118', DEFAULT_RELAY_PORT), '203.0.113.5:21118');
+  assert.equal(endpointIdentity('', DEFAULT_ID_PORT), '');
+  assert.equal(endpointIdentity('bad host', DEFAULT_ID_PORT), '');
+});
+
+test('key identity ignores whitespace, base64 variant and padding', () => {
+  assert.equal(keyIdentity(' ab-cd_ef== '), 'ab+cd/ef');
+  assert.equal(keyIdentity('ab+cd/ef'), 'ab+cd/ef');
+  assert.equal(keyIdentity(''), '');
+});
+
+test('the kernel read-back must equal the saved server, and fails closed', () => {
+  const saved = { idServer: '203.0.113.5:21116', relayServer: '203.0.113.5:21117', key: 'K'.repeat(44) };
+  assert.equal(serverMatchesSaved({ ...saved }, saved), true);
+  assert.equal(serverMatchesSaved(
+    { idServer: '203.0.113.5', relayServer: 'HTTPS://203.0.113.5:21117', key: 'K'.repeat(44) }, saved), true);
+  assert.equal(serverMatchesSaved(
+    { idServer: '203.0.113.5:21118', relayServer: '203.0.113.5:21117', key: 'K'.repeat(44) }, saved), false);
+  assert.equal(serverMatchesSaved(
+    { idServer: '198.51.100.9:21116', relayServer: '203.0.113.5:21117', key: 'K'.repeat(44) }, saved), false);
+  assert.equal(serverMatchesSaved(
+    { idServer: '203.0.113.5:21116', relayServer: '', key: 'K'.repeat(44) }, saved), false);
+  assert.equal(serverMatchesSaved(
+    { idServer: '203.0.113.5:21116', relayServer: '203.0.113.5:21117', key: '' }, saved), false);
+  assert.equal(serverMatchesSaved(
+    { idServer: '203.0.113.5:21116', relayServer: '203.0.113.5:21117', key: 'A'.repeat(44) }, saved), false);
+  assert.equal(serverMatchesSaved({ idServer: '', relayServer: '', key: '' }, saved), false);
 });
