@@ -65,6 +65,7 @@
 | ArkTS 禁用语法扫描 | 已通过 | `any`、`var`、`for…in`、`apply/call/bind`、`delete`、动态下标赋值均无命中 |
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 构建脚本 | 已新增 | `tools/build_hap.ps1`：构建、列出 HAP、有签名时用 `hap-sign-tool verify-app` 校验 |
+| 部署脚本 | 已新增 | `tools/deploy.ps1`：签名后一键构建、验签、装机、启动、抓日志、截图，证据写入 `tests/out/device/`（已忽略）；`-DryRun` 已在 Windows PowerShell 5.1 下实测，装机与抓日志待真机验证 |
 | 独立 Git 仓库 | 已完成 | 提交记录见 `git log` |
 
 ## 测试证据
@@ -114,17 +115,18 @@ BUILD SUCCESSFUL in 3 s 170 ms
 
 ## 阻塞
 
-- **调试签名**：官方要求真机调试必须签名；自动签名需要登录华为账号，并把当前连接的真机写进证书。本机没有 `~/.ohos` 签名材料，IDE 也未登录，所以现在只能产出未签名包。
-- 手机已由机主带走，B1 的加载部分、B2–B5 与 01–05 都要等可安装的 HAP 交付后由机主验证。
+- **调试签名**：官方要求真机调试必须签名；自动签名需要登录华为账号，并把当前连接的设备写进证书。机主已在 IDE 登录，但手机未连接、Signing Configs 也还没勾选，所以本机仍没有签名材料，只能产出未签名包。
+- 手机不在电脑旁；可用无线调试把它连到电脑（见下），不必等机主回到电脑前。B1 的加载部分、B2–B5 与 01–05 都要等可安装的 HAP 交付后再验证。
 
 ## 需要机主操作（当前唯一阻塞）
 
-2026-12-12 复核：DevEco Studio 进程在运行，但工程里没有 `.sign/`，`build-profile.json5` 里没有 `signingConfigs`，`~/.ohos` 不存在，`hdc list targets` 为空 —— 登录、签名与手机连接都还没生效。
+2026-12-12 复核：机主已在 DevEco Studio 登录华为开发者账号，但登录本身不生成签名材料——工程里没有 `.sign/`，`build-profile.json5` 里没有 `signingConfigs`，`~/.ohos` 不存在，`hdc list targets` 为空。自动签名还差两步：让手机连上电脑、在 IDE 界面勾选。
 
-1. 用数据线把手机接回电脑，并在手机「开发人员选项」里打开 USB 调试（自动签名会把当前连接的设备写进证书）。
-2. 在 DevEco Studio 登录华为开发者账号（账号与口令由机主本人输入）：右上角账号头像 → Sign In；也可以在 Signing Configs 页面点 Sign In，或 File → Settings → Accounts。浏览器里登录并授权后回到 IDE。
-3. File → Project Structure → Project → Signing Configs，勾选 Automatically generate signature（若界面出现 Support HarmonyOS 也一并勾选），点 Apply。本地系统时间须与北京时间一致，否则签名会失败（官方说明）。
-4. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤。
+1. 让手机连上电脑，两条路任选：
+   - 有线：数据线连接，手机「开发人员选项 → USB 调试」已开，弹窗点允许。
+   - 无线（人不在电脑前时可用）：手机与电脑连同一个 Wi-Fi，手机「开发人员选项 → 无线调试」打开，页面上会显示 IP 地址和端口；在电脑上执行 `hdc tconn <ip>:<port>`，首次连接手机会弹授权，点允许。
+2. 在 DevEco Studio 打开 `File → Project Structure → Project → Signing Configs`，勾选 Automatically generate signature（若界面出现 Support HarmonyOS 一并勾选），点 Apply。本地系统时间须与北京时间一致，否则签名会失败（官方说明）。
+3. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤；手机在线时可直接用 `tools/deploy.ps1` 装机并抓日志。
 
 签名配置位置：26.0.1 起默认写在工程根 `.sign/sign-config.json5`（`build-profile.json5` 里的旧配置仍生效，同名签名方案以 `.sign/` 优先）。`.sign/` 已加入 `.gitignore`；若 IDE 把口令写进 `build-profile.json5`，届时把该文件改为不跟踪。
 

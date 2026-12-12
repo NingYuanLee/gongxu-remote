@@ -19,7 +19,7 @@
 | `entry/src/main/ets/view/`、`pages/` | 管理页（连接 / 设置）、控制页、侧键栏 |
 | `libs/rustdesk-ohrs.har` | 候选 RustDesk 原生内核，未修改，来源见 `NOTICE.md` |
 | `tests/` | 逻辑单测（Node 内置测试运行器） |
-| `tools/` | 构建脚本、图标生成脚本、源码静态自检脚本 |
+| `tools/` | 构建脚本、签名后的一键部署脚本、图标生成脚本、源码静态自检脚本 |
 
 ## 本地验证（不需要鸿蒙工具链）
 
@@ -40,7 +40,15 @@ python tools/check_sources.py
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_hap.ps1
 ⟦FENCE⟧
 
-签名与装机：真机调试必须签名，自动签名需要登录华为账号并连接真机，步骤见 `PROGRESS.md` 的「需要机主操作」。签名材料不进入 Git。
+```powershell
+# 签名就绪后的一键流程：构建 → 验签 → 装机 → 启动 → 抓日志 → 截图（证据写入 tests\out\device\，该目录已被忽略）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1
+
+# 只检查环境与选包，不接触设备
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -DryRun
+```
+
+签名与装机：真机调试必须签名，自动签名需要登录华为账号并让设备连上电脑（数据线或无线调试），步骤见 `PROGRESS.md` 的「需要机主操作」。签名材料不进入 Git。
 
 ## 边界
 
