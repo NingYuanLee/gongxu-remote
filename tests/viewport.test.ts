@@ -71,6 +71,32 @@ test('corners round-trip after zoom and pan', () => {
   assert.equal(backBottomRight.y, 999);
 });
 
+test('a display with an origin maps into the peer desktop space', () => {
+  const v = new ViewportModel();
+  v.setRemoteSize(1920, 1080, 1920, 0);
+  v.setViewSize(1000, 500);
+  const centre = v.localToRemote(500, 250);
+  assert.equal(centre.inside, true);
+  assert.ok(Math.abs(centre.x - (1920 + 960)) <= 1);
+  assert.ok(Math.abs(centre.y - 540) <= 1);
+  const topLeft = v.remoteToLocal(1920, 0);
+  const back = v.localToRemote(topLeft.x, topLeft.y);
+  assert.ok(Math.abs(back.x - 1920) <= 1);
+  assert.ok(Math.abs(back.y - 0) <= 1);
+});
+
+test('zoomAbout keeps the remote point under the pivot fixed on a display with an origin', () => {
+  const v = new ViewportModel();
+  v.setRemoteSize(2000, 1000, -2000, 0);
+  v.setViewSize(1000, 500);
+  const before = v.localToRemote(300, 200);
+  v.zoomAbout(2, 300, 200);
+  const after = v.localToRemote(300, 200);
+  assert.equal(after.x, before.x);
+  assert.equal(after.y, before.y);
+  assert.ok(before.x < 0, 'a monitor left of the primary one has negative coordinates');
+});
+
 test('an empty viewport never produces coordinates', () => {
   const v = new ViewportModel();
   const point = v.localToRemote(10, 10);

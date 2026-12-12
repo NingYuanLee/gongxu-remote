@@ -5,7 +5,7 @@
 import { common } from '@kit.AbilityKit';
 import { display } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ActionResponse, NativeEvent, PeerDisplayInfo, SessionStartOptions } from '../adapter/NativeTypes';
+import { ActionResponse, NativeEvent, SessionStartOptions } from '../adapter/NativeTypes';
 import { RustDeskAdapter } from '../adapter/RustDeskAdapter';
 import { InteractionEngine } from '../engine/InteractionEngine';
 import type { SideKeyId } from '../engine/SideKeys';
@@ -31,6 +31,8 @@ const POLL_INTERVAL_MS = 50;
 const POLL_LIMIT = 64;
 const CONNECT_TIMEOUT_MS = 45000;
 const ACTIVITY_TIMEOUT_MS = 120000;
+/** How long a password or verification prompt may stay open before the session is dropped. */
+const INPUT_WAIT_TIMEOUT_MS = 300000;
 const MAX_POLL_FAILURES = 3;
 const MAX_RENDER_LONG_EDGE = 1280;
 const FALLBACK_REMOTE_WIDTH = 1920;
@@ -51,6 +53,15 @@ export interface AppListener {
 }
 
 export type ViewportObserver = (zoom: number, panX: number, panY: number) => void;
+
+/** The display the kernel reports as current: its index and its rectangle in the peer's desktop space. */
+class ChosenDisplay {
+  index: number = 0;
+  x: number = 0;
+  y: number = 0;
+  width: number = 0;
+  height: number = 0;
+}
 
 function parseBoolean(value: string | undefined): boolean | undefined {
   if (value === undefined) {
@@ -96,6 +107,7 @@ export class AppController {
   private pollFailures: number = 0;
   private lastActivityAt: number = 0;
   private connectStartedAt: number = 0;
+  private inputWaitStartedAt: number = 0;
   private controlAllowed: boolean = true;
   private closing: boolean = false;
   private lastTarget: ParsedTarget | undefined = undefined;
@@ -120,6 +132,14 @@ export class AppController {
 
   detach(): void {
     this.listener = undefined;
+  }
+
+  /** Stops everything this controller owns. Called when the root page goes away. */
+  shutdown(): void {
+    this.stopPolling();
+    this.engine.releaseAll('leave');
+    this.adapter.closeSession();
+    this.session = new SessionInfo();
   }
 
   setViewportObserver(observer: ViewportObserver | undefined): void {
@@ -229,6 +249,9 @@ export class AppController {
     if (parsed.kind === 'invalid') {
       return parsed.error;
     }
+    // From here on the attempt belongs to this target, so saved-device checks never see a stale one.
+    this.lastTarget = parsed;
+    this.controlAllowed = true;
     if (parsed.kind === 'id') {
       const missing = this.missingServerFields();
       if (missing.length > 0) {
@@ -297,6 +320,9 @@ export class AppController {
     if (!response.ok) {
       return '密码提交失败：' + (response.message ?? '未知错误');
     }
+    // The wait for the kernel starts now, so the connect and inactivity windows start again too.
+    this.connectStartedAt = Date.now();
+    this.lastActivityAt = Date.now();
     this.setPhase('connecting', '正在验证密码', '');
     return '';
   }
@@ -312,6 +338,10 @@ export class AppController {
     if (!response.ok) {
       return '验证码提交失败：' + (response.message ?? '未知错误');
     }
+    // The wait for the kernel starts now, so the connect and inactivity windows start again too.
+    this.connectStartedAt = Date.now();
+    this.lastActivityAt = Date.now();
+    this.setPhase('connecting', '正在验证验证码', '');
     return '';
   }
 
@@ -598,11 +628,16 @@ export class AppController {
       return;
     }
     const now = Date.now();
-    if (this.phase === 'connecting' && now - this.connectStartedAt > CONNECT_TIMEOUT_MS) {
+    if (this.phase === 'authenticating') {
+      // The kernel stays silent while the owner types a password or a code, so only a generous cap applies.
+      if (now - this.inputWaitStartedAt > INPUT_WAIT_TIMEOUT_MS) {
+        this.failConnect('等待输入超时，连接已取消');
+        return;
+      }
+    } else if (this.phase === 'connecting' && now - this.connectStartedAt > CONNECT_TIMEOUT_MS) {
       this.failConnect('连接超时：请确认目标在线、服务器配置正确，或稍后重试');
       return;
-    }
-    if (this.phase !== 'connected' && now - this.lastActivityAt > ACTIVITY_TIMEOUT_MS) {
+    } else if (this.phase !== 'connected' && now - this.lastActivityAt > ACTIVITY_TIMEOUT_MS) {
       this.failConnect('长时间没有收到远端响应，连接已中止');
       return;
     }
@@ -672,16 +707,19 @@ export class AppController {
     }
     const chosen = this.pickDisplay(event);
     if (chosen !== undefined) {
+      info.display = chosen.index;
       info.remoteWidth = chosen.width;
       info.remoteHeight = chosen.height;
       info.remoteSizeKnown = true;
+      this.viewport.setRemoteSize(chosen.width, chosen.height, chosen.x, chosen.y);
     } else {
       info.remoteWidth = FALLBACK_REMOTE_WIDTH;
       info.remoteHeight = FALLBACK_REMOTE_HEIGHT;
       info.remoteSizeKnown = false;
+      this.viewport.setRemoteSize(info.remoteWidth, info.remoteHeight);
     }
-    this.viewport.setRemoteSize(info.remoteWidth, info.remoteHeight);
-    this.adapter.setControlAllowed(this.controlAllowed);
+    // The kernel owns the truth for the new session: adopt its fresh value instead of the previous session's.
+    this.setControlAllowed(this.adapter.inputAllowed);
     this.lastMessage = '';
     this.setPhase('connected', '已连接', '');
     if (this.listener !== undefined) {
@@ -689,16 +727,20 @@ export class AppController {
     }
   }
 
-  private pickDisplay(event: NativeEvent): PeerDisplayInfo | undefined {
+  private pickDisplay(event: NativeEvent): ChosenDisplay | undefined {
     const displays = this.adapter.parseDisplays(event.displays);
     if (displays.length === 0) {
       return undefined;
     }
     const current = Number(event.current_display ?? '0');
-    if (Number.isInteger(current) && current >= 0 && current < displays.length) {
-      return displays[current];
-    }
-    return displays[0];
+    const index = Number.isInteger(current) && current >= 0 && current < displays.length ? current : 0;
+    const chosen = new ChosenDisplay();
+    chosen.index = index;
+    chosen.x = displays[index].x;
+    chosen.y = displays[index].y;
+    chosen.width = displays[index].width;
+    chosen.height = displays[index].height;
+    return chosen;
   }
 
   private onMessageBox(event: NativeEvent): void {
@@ -712,6 +754,7 @@ export class AppController {
         return;
       }
       this.lastMessage = message;
+      this.inputWaitStartedAt = Date.now();
       this.setPhase('authenticating', '等待密码验证', '');
       if (this.listener !== undefined) {
         this.listener.onPasswordRequired(message, type === 're-input-password');
@@ -720,6 +763,7 @@ export class AppController {
     }
     if (type === 'input-2fa') {
       this.lastMessage = message;
+      this.inputWaitStartedAt = Date.now();
       if (this.listener !== undefined) {
         this.listener.onTwoFactorRequired(message);
       }

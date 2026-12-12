@@ -98,7 +98,7 @@ export class LocalStore {
     }
     try {
       this.store.putSync(key, value);
-      this.store.flush();
+      this.store.flushSync();
       return true;
     } catch (error) {
       return false;

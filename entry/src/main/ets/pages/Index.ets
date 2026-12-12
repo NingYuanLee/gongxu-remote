@@ -126,6 +126,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.controller.shutdown();
     this.controller.detach();
   }
 

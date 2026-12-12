@@ -33,6 +33,9 @@ export class ViewportModel {
   viewH: number = 0;
   remoteW: number = 0;
   remoteH: number = 0;
+  /** Origin of the remote display inside the peer's desktop space (non-zero on a second monitor). */
+  remoteX: number = 0;
+  remoteY: number = 0;
   /** User zoom multiplier applied on top of the fit scale. */
   zoom: number = 1;
   panX: number = 0;
@@ -46,9 +49,11 @@ export class ViewportModel {
     this.clampPan();
   }
 
-  setRemoteSize(width: number, height: number): void {
+  setRemoteSize(width: number, height: number, originX: number = 0, originY: number = 0): void {
     this.remoteW = Math.max(width, 0);
     this.remoteH = Math.max(height, 0);
+    this.remoteX = Number.isFinite(originX) ? originX : 0;
+    this.remoteY = Number.isFinite(originY) ? originY : 0;
     this.clampPan();
   }
 
@@ -88,13 +93,13 @@ export class ViewportModel {
     const inside = localX >= rect.left && localX <= rect.right && localY >= rect.top && localY <= rect.bottom;
     const x = clamp((localX - rect.left) / scale, 0, this.remoteW - 1);
     const y = clamp((localY - rect.top) / scale, 0, this.remoteH - 1);
-    return { x: Math.round(x), y: Math.round(y), inside: inside };
+    return { x: Math.round(this.remoteX + x), y: Math.round(this.remoteY + y), inside: inside };
   }
 
   remoteToLocal(remoteX: number, remoteY: number): LocalPoint {
     const rect = this.contentRect;
     const scale = this.scale;
-    return { x: rect.left + remoteX * scale, y: rect.top + remoteY * scale };
+    return { x: rect.left + (remoteX - this.remoteX) * scale, y: rect.top + (remoteY - this.remoteY) * scale };
   }
 
   zoomAbout(factor: number, pivotX: number, pivotY: number): void {
@@ -106,8 +111,8 @@ export class ViewportModel {
     const scale = this.scale;
     const width = this.remoteW * scale;
     const height = this.remoteH * scale;
-    const left = pivotX - anchor.x * scale;
-    const top = pivotY - anchor.y * scale;
+    const left = pivotX - (anchor.x - this.remoteX) * scale;
+    const top = pivotY - (anchor.y - this.remoteY) * scale;
     this.panX = left - (this.viewW - width) / 2;
     this.panY = top - (this.viewH - height) / 2;
     this.clampPan();

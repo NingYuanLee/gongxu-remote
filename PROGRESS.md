@@ -57,10 +57,11 @@
 | 适配层、状态机、界面 | 已编译 | `adapter/`、`model/`、`view/`、`pages/` 共 9 个文件 |
 | 首批 ArkTS 编译错误 | 已修复 | 11 条，见 `DECISIONS.md` |
 | 调试 HAP 构建 | 已通过 | BUILD SUCCESSFUL，成员见上表 |
-| 逻辑单测 | 已通过 | 58 项全绿（修复后复跑） |
+| 逻辑单测 | 已通过 | 60 项全绿（修复后复跑） |
 | 源码静态自检 | 已通过 | `python tools/check_sources.py`，23/23（修复后复跑） |
 | HAR 导入核对 | 已完成 | 适配层 18 个导入名与签名逐项对照 `package/libs/index.d.ts`，全部匹配 |
 | 内核接口契约核对 | 已完成 | 与参考副本的上游调用点逐项比对：会话 ID 解析、连接选项、登录载荷、鼠标与按键载荷、服务器配置字段全部一致；查出 `usingPublicServer` 不能作为守卫依据 |
+| 独立代码审查与修复 | 已完成 | 通读全部 ArkTS 源码，发现 7 项并全部修复：等待输入时套用连接超时、输入权限跨会话污染、多显示器序号与坐标原点、设置落盘时机、页面销毁未收尾、失败连接残留旧目标；修复方式见 `DECISIONS.md` 28–31 |
 | ArkTS 禁用语法扫描 | 已通过 | `any`、`var`、`for…in`、`apply/call/bind`、`delete`、动态下标赋值均无命中 |
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 构建脚本 | 已新增 | `tools/build_hap.ps1`：构建、列出 HAP、有签名时用 `hap-sign-tool verify-app` 校验 |
@@ -70,7 +71,7 @@
 
 ⟦FENCE⟧text
 node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
-tests 58 / pass 58 / fail 0
+tests 60 / pass 60 / fail 0
 
 python tools/check_sources.py
 23/23 files passed

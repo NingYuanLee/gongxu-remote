@@ -106,6 +106,11 @@ export class RustDeskAdapter implements InputSink {
     return this.activeSessionId;
   }
 
+  /** Whether the kernel currently accepts input for the active session. */
+  get inputAllowed(): boolean {
+    return this.controlAllowed;
+  }
+
   init(appDir: string, deviceName: string): InitResult {
     const result = new InitResult();
     try {
