@@ -119,10 +119,14 @@ BUILD SUCCESSFUL in 3 s 170 ms
 
 ## 需要机主操作（当前唯一阻塞）
 
-1. 用数据线把手机接回电脑（自动签名会把当前连接的设备写进证书）。
-2. 在 DevEco Studio 登录华为开发者账号（账号与口令由机主本人输入）。
-3. File → Project Structure → Project → Signing Configs，勾选 Automatically generate signature（HarmonyOS 工程同时勾 Support HarmonyOS），点 Apply。
+2026-12-12 复核：DevEco Studio 进程在运行，但工程里没有 `.sign/`，`build-profile.json5` 里没有 `signingConfigs`，`~/.ohos` 不存在，`hdc list targets` 为空 —— 登录、签名与手机连接都还没生效。
+
+1. 用数据线把手机接回电脑，并在手机「开发人员选项」里打开 USB 调试（自动签名会把当前连接的设备写进证书）。
+2. 在 DevEco Studio 登录华为开发者账号（账号与口令由机主本人输入）：右上角账号头像 → Sign In；也可以在 Signing Configs 页面点 Sign In，或 File → Settings → Accounts。浏览器里登录并授权后回到 IDE。
+3. File → Project Structure → Project → Signing Configs，勾选 Automatically generate signature（若界面出现 Support HarmonyOS 也一并勾选），点 Apply。本地系统时间须与北京时间一致，否则签名会失败（官方说明）。
 4. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤。
+
+签名配置位置：26.0.1 起默认写在工程根 `.sign/sign-config.json5`（`build-profile.json5` 里的旧配置仍生效，同名签名方案以 `.sign/` 优先）。`.sign/` 已加入 `.gitignore`；若 IDE 把口令写进 `build-profile.json5`，届时把该文件改为不跟踪。
 
 备选（自动签名不可用时）：在 AppGallery Connect 申请调试证书、登记调试设备、申请调试 Profile，再在 Signing Configs 里手动配置。
 
