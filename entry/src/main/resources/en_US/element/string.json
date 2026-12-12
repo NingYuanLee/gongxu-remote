@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "lingqiRemote entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Remote desktop controller for Windows PCs"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "lingqiRemote"
+    }
+  ]
+}

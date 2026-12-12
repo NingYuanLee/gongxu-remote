@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "灵栖远控入口模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "用于远控 Windows 电脑的主控端"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "灵栖远控"
+    }
+  ]
+}

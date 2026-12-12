@@ -1,0 +1,736 @@
+/**
+ * Session orchestration: connect state machine, event polling, device list, server settings
+ * and the input engine wiring. Pages call this; only the adapter touches the kernel.
+ */
+import { common } from '@kit.AbilityKit';
+import { display } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ActionResponse, NativeEvent, PeerDisplayInfo, SessionStartOptions } from '../adapter/NativeTypes';
+import { RustDeskAdapter } from '../adapter/RustDeskAdapter';
+import { InteractionEngine } from '../engine/InteractionEngine';
+import type { SideKeyId } from '../engine/SideKeys';
+import { ViewportModel } from '../engine/ViewportModel';
+import {
+  checkApiServer,
+  checkServerAddress,
+  checkServerKey,
+  DEFAULT_ID_PORT,
+  DEFAULT_RELAY_PORT,
+  serverIdentity
+} from '../util/ServerAddress';
+import { parseTarget } from '../util/TargetParser';
+import type { ParsedTarget } from '../util/TargetParser';
+import { DeviceRecord, ServerConfigData, SessionInfo } from './Models';
+import { LocalStore } from './Stores';
+
+const DOMAIN = 0x0001;
+const TAG = 'LingqiRemote';
+const POLL_INTERVAL_MS = 50;
+const POLL_LIMIT = 64;
+const CONNECT_TIMEOUT_MS = 45000;
+const ACTIVITY_TIMEOUT_MS = 120000;
+const MAX_POLL_FAILURES = 3;
+const MAX_RENDER_LONG_EDGE = 1280;
+const FALLBACK_REMOTE_WIDTH = 1920;
+const FALLBACK_REMOTE_HEIGHT = 1080;
+
+export type AppPhase = 'idle' | 'connecting' | 'authenticating' | 'connected' | 'failed';
+
+export interface AppListener {
+  onPhaseChanged(phase: AppPhase, status: string, error: string): void;
+  onPasswordRequired(message: string, retry: boolean): void;
+  onTwoFactorRequired(message: string): void;
+  onSessionReady(info: SessionInfo): void;
+  onSessionEnded(reason: string, unexpected: boolean, wasConnected: boolean): void;
+  onDevicesChanged(devices: DeviceRecord[]): void;
+  onServerChanged(config: ServerConfigData): void;
+  onControlPermissionChanged(allowed: boolean): void;
+  onNotice(message: string): void;
+}
+
+export type ViewportObserver = (zoom: number, panX: number, panY: number) => void;
+
+function parseBoolean(value: string | undefined): boolean | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'y' || normalized === 'on') {
+    return true;
+  }
+  if (normalized === 'false' || normalized === '0' || normalized === 'n' || normalized === 'off') {
+    return false;
+  }
+  return undefined;
+}
+
+export class AppController {
+  private static shared: AppController | undefined = undefined;
+
+  static get(): AppController {
+    if (AppController.shared === undefined) {
+      AppController.shared = new AppController();
+    }
+    return AppController.shared;
+  }
+
+  readonly adapter: RustDeskAdapter = new RustDeskAdapter();
+  readonly viewport: ViewportModel = new ViewportModel();
+  readonly engine: InteractionEngine;
+
+  server: ServerConfigData = new ServerConfigData();
+  devices: DeviceRecord[] = [];
+  phase: AppPhase = 'idle';
+  session: SessionInfo = new SessionInfo();
+  initError: string = '';
+  /** Non-blocking warning shown on the connect tab (for example a kernel-side server notice). */
+  warning: string = '';
+
+  private readonly store: LocalStore = new LocalStore();
+  private listener: AppListener | undefined = undefined;
+  private viewportObserver: ViewportObserver | undefined = undefined;
+  private pollTimer: number = -1;
+  private started: boolean = false;
+  private pollFailures: number = 0;
+  private lastActivityAt: number = 0;
+  private connectStartedAt: number = 0;
+  private controlAllowed: boolean = true;
+  private closing: boolean = false;
+  private lastTarget: ParsedTarget | undefined = undefined;
+  private lastMessage: string = '';
+  private lastRenderRequestAt: number = 0;
+  private deviceSequence: number = 0;
+
+  private constructor() {
+    this.engine = new InteractionEngine({
+      sink: this.adapter,
+      canSend: (): boolean => this.phase === 'connected' && this.controlAllowed,
+      viewport: this.viewport,
+      onViewportChange: (): void => {
+        this.notifyViewport();
+      }
+    });
+  }
+
+  attach(listener: AppListener): void {
+    this.listener = listener;
+  }
+
+  detach(): void {
+    this.listener = undefined;
+  }
+
+  setViewportObserver(observer: ViewportObserver | undefined): void {
+    this.viewportObserver = observer;
+  }
+
+  // ---- startup and settings ----------------------------------------------------------
+
+  start(context: common.Context): void {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
+    if (!this.store.open(context)) {
+      this.warning = '本地存储不可用：本次修改的设置和设备不会被保存。';
+    }
+    this.server = this.store.loadServer();
+    this.devices = this.store.loadDevices();
+    const init = this.adapter.init(context.filesDir, 'lingqiRemote');
+    if (!init.ok) {
+      this.initError = '远控内核初始化失败：' + init.message;
+      hilog.error(DOMAIN, TAG, 'native runtime init failed');
+      return;
+    }
+    // Push whatever the owner saved (or an empty custom config) so the kernel never keeps
+    // a server of its own. An empty id server is refused by connect() until it is set.
+    this.adapter.applyServerConfig(this.server.idServer, this.server.relayServer, this.server.apiServer, this.server.key);
+    this.refreshWarning();
+  }
+
+  missingServerFields(): string[] {
+    const missing: string[] = [];
+    if (this.server.idServer.length === 0) {
+      missing.push('ID 服务器');
+    }
+    if (this.server.relayServer.length === 0) {
+      missing.push('中继服务器');
+    }
+    if (this.server.key.length === 0) {
+      missing.push('服务器公钥');
+    }
+    return missing;
+  }
+
+  /** Returns an error text, or an empty string when the settings were saved. */
+  saveServer(input: ServerConfigData): string {
+    const idCheck = checkServerAddress(input.idServer, DEFAULT_ID_PORT, true, 'ID 服务器');
+    if (!idCheck.ok) {
+      return idCheck.error;
+    }
+    const relayCheck = checkServerAddress(input.relayServer, DEFAULT_RELAY_PORT, true, '中继服务器');
+    if (!relayCheck.ok) {
+      return relayCheck.error;
+    }
+    const keyCheck = checkServerKey(input.key);
+    if (!keyCheck.ok) {
+      return keyCheck.error;
+    }
+    const apiCheck = checkApiServer(input.apiServer);
+    if (!apiCheck.ok) {
+      return apiCheck.error;
+    }
+
+    const normalized = new ServerConfigData();
+    normalized.idServer = idCheck.normalized;
+    normalized.relayServer = relayCheck.normalized;
+    normalized.apiServer = apiCheck.normalized;
+    normalized.key = keyCheck.value;
+
+    const applied = this.adapter.applyServerConfig(normalized.idServer, normalized.relayServer,
+      normalized.apiServer, normalized.key);
+    const native = this.adapter.readServerConfig();
+    if (native.usingPublicServer || applied.usingPublicServer) {
+      return '内核没有采用该服务器，仍指向公共服务器；配置未保存';
+    }
+    if (!this.store.saveServer(normalized)) {
+      return '保存失败：本地存储不可用，上一次有效配置已保留';
+    }
+    this.server = normalized;
+    if (this.listener !== undefined) {
+      this.listener.onServerChanged(normalized);
+    }
+    this.warning = applied.ok ? '' : '内核未确认该服务器配置，连接时可能失败。';
+    if (!keyCheck.warning.length && this.warning.length === 0) {
+      return '';
+    }
+    return '';
+  }
+
+  // ---- connecting --------------------------------------------------------------------
+
+  /** Returns an error text, or an empty string when the attempt started. */
+  connect(rawTarget: string, saved?: DeviceRecord): string {
+    if (this.initError.length > 0) {
+      return this.initError;
+    }
+    if (this.phase === 'connecting' || this.phase === 'authenticating') {
+      return '正在连接，请稍候';
+    }
+    if (this.phase === 'connected') {
+      return '已有活动会话，请先断开';
+    }
+    const parsed = parseTarget(saved !== undefined ? saved.value : rawTarget);
+    if (parsed.kind === 'invalid') {
+      return parsed.error;
+    }
+    if (parsed.kind === 'id') {
+      const missing = this.missingServerFields();
+      if (missing.length > 0) {
+        return '请先设置 ' + missing.join('、');
+      }
+      const applied = this.adapter.applyServerConfig(this.server.idServer, this.server.relayServer,
+        this.server.apiServer, this.server.key);
+      const native = this.adapter.readServerConfig();
+      if (native.usingPublicServer || applied.usingPublicServer) {
+        return '内核仍指向公共服务器，已阻止按 ID 连接；请检查设置中的服务器地址与公钥';
+      }
+      if (native.idServer.length > 0 && native.idServer.toLowerCase() !== this.server.idServer.toLowerCase()) {
+        return '内核没有采用已保存的 ID 服务器，已阻止连接；请重新保存设置';
+      }
+    }
+    const options: SessionStartOptions = {
+      password: '',
+      forceRelay: false,
+      isFileTransfer: false,
+      isViewCamera: false,
+      isViewOnly: false
+    };
+    const added = this.adapter.addSession(parsed.value, options);
+    if (!added.ok) {
+      this.adapter.closeSession();
+      return this.failureText('无法创建会话', added, parsed);
+    }
+    const started = this.adapter.startSession();
+    if (!started.ok) {
+      this.adapter.closeSession();
+      return this.failureText('无法启动会话', started, parsed);
+    }
+    this.lastTarget = parsed;
+    this.lastMessage = '';
+    this.pollFailures = 0;
+    this.closing = false;
+    this.connectStartedAt = Date.now();
+    this.lastActivityAt = Date.now();
+    this.session = new SessionInfo();
+    this.viewport.resetZoom();
+    this.setPhase('connecting', '正在连接 ' + parsed.display, '');
+    this.startPolling();
+    return '';
+  }
+
+  cancelConnect(): void {
+    if (this.phase !== 'connecting' && this.phase !== 'authenticating') {
+      return;
+    }
+    this.stopPolling();
+    this.engine.releaseAll('cancel');
+    this.adapter.closeSession();
+    this.setPhase('idle', '', '');
+  }
+
+  /** The password is forwarded to the kernel and never stored or logged. */
+  submitPassword(password: string): string {
+    if (this.phase !== 'authenticating' && this.phase !== 'connecting') {
+      return '当前没有等待验证的连接';
+    }
+    if (password.length === 0) {
+      return '请输入密码';
+    }
+    const response = this.adapter.login(password);
+    if (!response.ok) {
+      return '密码提交失败：' + (response.message ?? '未知错误');
+    }
+    this.setPhase('connecting', '正在验证密码', '');
+    return '';
+  }
+
+  submitTwoFactor(code: string): string {
+    if (this.phase !== 'authenticating' && this.phase !== 'connecting') {
+      return '当前没有等待验证的连接';
+    }
+    if (code.trim().length === 0) {
+      return '请输入验证码';
+    }
+    const response = this.adapter.sendTwoFactor(code.trim());
+    if (!response.ok) {
+      return '验证码提交失败：' + (response.message ?? '未知错误');
+    }
+    return '';
+  }
+
+  disconnect(): void {
+    if (this.phase !== 'connected' && this.phase !== 'connecting' && this.phase !== 'authenticating') {
+      return;
+    }
+    const wasConnected = this.phase === 'connected';
+    this.closing = true;
+    this.stopPolling();
+    // Release held keys while the session can still carry them.
+    this.engine.releaseAll('leave');
+    this.adapter.closeSession();
+    this.session = new SessionInfo();
+    this.viewport.resetZoom();
+    this.closing = false;
+    this.setPhase('idle', '', '');
+    if (this.listener !== undefined) {
+      this.listener.onSessionEnded('已断开连接', false, wasConnected);
+    }
+  }
+
+  // ---- control page ------------------------------------------------------------------
+
+  bindSurface(surfaceId: string, viewWidth: number, viewHeight: number): void {
+    if (this.phase !== 'connected' || surfaceId.length === 0) {
+      return;
+    }
+    this.viewport.setViewSize(viewWidth, viewHeight);
+    const bound = this.adapter.bindSurface(this.session.display, surfaceId);
+    if (!bound.ok) {
+      this.notice('画面绑定失败：' + (bound.message ?? ''));
+    }
+    this.requestRenderSize();
+    this.adapter.refresh(this.session.display);
+  }
+
+  updateViewSize(viewWidth: number, viewHeight: number): void {
+    if (Math.abs(viewWidth - this.viewport.viewW) < 0.5 && Math.abs(viewHeight - this.viewport.viewH) < 0.5) {
+      return;
+    }
+    this.engine.releaseAll('rotate');
+    this.viewport.setViewSize(viewWidth, viewHeight);
+    this.notifyViewport();
+    this.requestRenderSize();
+  }
+
+  unbindSurface(): void {
+    if (this.phase !== 'connected') {
+      return;
+    }
+    this.adapter.bindSurface(this.session.display, '');
+  }
+
+  onBackground(): void {
+    this.engine.releaseAll('background');
+  }
+
+  releaseForHiddenKeys(): void {
+    this.engine.releaseAll('hidden');
+  }
+
+  /** Used by the soft keyboard for keys that have no text form. Touch id -1 is never a finger. */
+  tapSideKey(keyId: SideKeyId): void {
+    this.engine.sideKeyDown(keyId, -1);
+    this.engine.sideKeyUp(keyId, -1, true);
+  }
+
+  sendText(text: string): void {
+    this.engine.sendText(text);
+  }
+
+  // ---- saved devices -----------------------------------------------------------------
+
+  isTargetSaved(): boolean {
+    const target = this.lastTarget;
+    if (target === undefined || target.kind === 'invalid') {
+      return false;
+    }
+    const identity = target.kind === 'id' ? serverIdentity(this.server.idServer, this.server.key) : '';
+    return this.findDevice(target, identity) !== undefined;
+  }
+
+  saveDevice(alias: string): string {
+    const target = this.lastTarget;
+    if (target === undefined || target.kind === 'invalid') {
+      return '没有可保存的连接目标';
+    }
+    const identity = target.kind === 'id' ? serverIdentity(this.server.idServer, this.server.key) : '';
+    const trimmed = alias.trim();
+    const existing = this.findDevice(target, identity);
+    if (existing !== undefined) {
+      if (trimmed.length > 0 && existing.alias !== trimmed) {
+        existing.alias = trimmed;
+        this.persistDevices();
+      }
+      return '';
+    }
+    const record = new DeviceRecord();
+    this.deviceSequence += 1;
+    record.id = 'dev-' + Date.now().toString(36) + '-' + this.deviceSequence.toString();
+    record.alias = trimmed;
+    record.kind = target.kind;
+    record.value = target.value;
+    record.display = target.display;
+    record.serverIdentity = identity;
+    record.savedAt = Date.now();
+    this.devices.push(record);
+    this.persistDevices();
+    return '';
+  }
+
+  renameDevice(id: string, alias: string): void {
+    for (let index = 0; index < this.devices.length; index++) {
+      if (this.devices[index].id === id) {
+        this.devices[index].alias = alias.trim();
+        this.persistDevices();
+        return;
+      }
+    }
+  }
+
+  removeDevice(id: string): void {
+    const kept: DeviceRecord[] = [];
+    for (let index = 0; index < this.devices.length; index++) {
+      if (this.devices[index].id !== id) {
+        kept.push(this.devices[index]);
+      }
+    }
+    this.devices = kept;
+    this.persistDevices();
+  }
+
+  /** True when a saved id was stored under a different server identity than the current one. */
+  savedDeviceNeedsConfirmation(device: DeviceRecord): boolean {
+    return device.kind === 'id' && device.serverIdentity !== serverIdentity(this.server.idServer, this.server.key);
+  }
+
+  // ---- internals ---------------------------------------------------------------------
+
+  private findDevice(target: ParsedTarget, identity: string): DeviceRecord | undefined {
+    for (let index = 0; index < this.devices.length; index++) {
+      const device = this.devices[index];
+      if (device.kind === target.kind && device.value === target.value && device.serverIdentity === identity) {
+        return device;
+      }
+    }
+    return undefined;
+  }
+
+  private persistDevices(): void {
+    if (!this.store.saveDevices(this.devices)) {
+      this.warning = '本地存储不可用：设备列表未能保存。';
+    }
+    if (this.listener !== undefined) {
+      this.listener.onDevicesChanged(this.devices.slice());
+    }
+  }
+
+  private failureText(prefix: string, response: ActionResponse, target: ParsedTarget): string {
+    const detail = response.message !== undefined && response.message.trim().length > 0 ? response.message.trim() : '未知错误';
+    if (target.kind === 'ip') {
+      return prefix + '：' + detail + '。按地址直连要求被控端已开启直接 IP 访问且网络可达。';
+    }
+    return prefix + '：' + detail;
+  }
+
+  private refreshWarning(): void {
+    const native = this.adapter.readServerConfig();
+    if (native.usingPublicServer) {
+      this.warning = '内核报告正在使用公共服务器：按 ID 连接已被阻止，请先在设置中填写自建服务器。';
+    }
+  }
+
+  private setPhase(phase: AppPhase, status: string, error: string): void {
+    if (this.phase !== phase) {
+      hilog.info(DOMAIN, TAG, 'phase=%{public}s', phase);
+    }
+    this.phase = phase;
+    if (this.listener !== undefined) {
+      this.listener.onPhaseChanged(phase, status, error);
+    }
+  }
+
+  private setControlAllowed(allowed: boolean): void {
+    this.controlAllowed = allowed;
+    this.adapter.setControlAllowed(allowed);
+    if (!allowed) {
+      this.engine.releaseAll('cancel');
+    }
+    if (this.listener !== undefined) {
+      this.listener.onControlPermissionChanged(allowed);
+    }
+  }
+
+  private notice(message: string): void {
+    if (this.listener !== undefined) {
+      this.listener.onNotice(message);
+    }
+  }
+
+  private notifyViewport(): void {
+    if (this.viewportObserver !== undefined) {
+      this.viewportObserver(this.viewport.zoom, this.viewport.panX, this.viewport.panY);
+    }
+    if (this.phase === 'connected' && Date.now() - this.lastRenderRequestAt > 500) {
+      this.requestRenderSize();
+    }
+  }
+
+  private requestRenderSize(): void {
+    if (this.phase !== 'connected' || this.session.remoteWidth <= 0 || this.session.remoteHeight <= 0) {
+      return;
+    }
+    let density = 1;
+    try {
+      density = display.getDefaultDisplaySync().densityPixels;
+    } catch (error) {
+      density = 1;
+    }
+    let width = this.session.remoteWidth * this.viewport.scale * density;
+    let height = this.session.remoteHeight * this.viewport.scale * density;
+    const longEdge = Math.max(width, height);
+    if (longEdge > MAX_RENDER_LONG_EDGE) {
+      const factor = MAX_RENDER_LONG_EDGE / longEdge;
+      width *= factor;
+      height *= factor;
+    }
+    this.lastRenderRequestAt = Date.now();
+    this.adapter.requestRenderSize(this.session.display, Math.max(Math.round(width), 16), Math.max(Math.round(height), 16));
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    this.pollTimer = setInterval((): void => {
+      this.pollOnce();
+    }, POLL_INTERVAL_MS);
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  private pollOnce(): void {
+    if (this.phase !== 'connecting' && this.phase !== 'authenticating' && this.phase !== 'connected') {
+      this.stopPolling();
+      return;
+    }
+    const now = Date.now();
+    if (this.phase === 'connecting' && now - this.connectStartedAt > CONNECT_TIMEOUT_MS) {
+      this.failConnect('连接超时：请确认目标在线、服务器配置正确，或稍后重试');
+      return;
+    }
+    if (this.phase !== 'connected' && now - this.lastActivityAt > ACTIVITY_TIMEOUT_MS) {
+      this.failConnect('长时间没有收到远端响应，连接已中止');
+      return;
+    }
+    const response = this.adapter.poll(POLL_LIMIT);
+    if (!response.ok) {
+      this.pollFailures += 1;
+      if (this.pollFailures >= MAX_POLL_FAILURES) {
+        this.endSession(this.lastMessage.length > 0 ? this.lastMessage : '连接通道已断开', !this.closing);
+      }
+      return;
+    }
+    this.pollFailures = 0;
+    const events = response.events;
+    if (events === undefined) {
+      return;
+    }
+    for (let index = 0; index < events.length; index++) {
+      this.handleEvent(events[index]);
+      if (this.phase === 'idle' || this.phase === 'failed') {
+        return;
+      }
+    }
+  }
+
+  private handleEvent(event: NativeEvent): void {
+    this.lastActivityAt = Date.now();
+    const name = event.name;
+    if (name === 'close') {
+      this.endSession(this.lastMessage.length > 0 ? this.lastMessage : '远端连接已结束', !this.closing);
+      return;
+    }
+    if (name === 'connection_ready') {
+      this.session.secure = parseBoolean(event.secure) === true;
+      this.session.direct = parseBoolean(event.direct) === true;
+      this.session.streamType = event.stream_type ?? '';
+      if (this.phase !== 'connected') {
+        this.setPhase('connecting', '安全通道已建立，正在读取远端信息', '');
+      }
+      return;
+    }
+    if (name === 'peer_info' || name === 'sync_peer_info') {
+      this.onPeerInfo(event);
+      return;
+    }
+    if (name === 'permission') {
+      const keyboard = parseBoolean(event.keyboard);
+      if (keyboard !== undefined) {
+        this.setControlAllowed(keyboard);
+      }
+      return;
+    }
+    if (name === 'msgbox') {
+      this.onMessageBox(event);
+    }
+  }
+
+  private onPeerInfo(event: NativeEvent): void {
+    const info = this.session;
+    if (event.hostname !== undefined && event.hostname.length > 0) {
+      info.hostname = event.hostname;
+    }
+    if (event.platform !== undefined) {
+      info.platform = event.platform;
+    }
+    if (event.version !== undefined) {
+      info.version = event.version;
+    }
+    const chosen = this.pickDisplay(event);
+    if (chosen !== undefined) {
+      info.remoteWidth = chosen.width;
+      info.remoteHeight = chosen.height;
+      info.remoteSizeKnown = true;
+    } else {
+      info.remoteWidth = FALLBACK_REMOTE_WIDTH;
+      info.remoteHeight = FALLBACK_REMOTE_HEIGHT;
+      info.remoteSizeKnown = false;
+    }
+    this.viewport.setRemoteSize(info.remoteWidth, info.remoteHeight);
+    this.adapter.setControlAllowed(this.controlAllowed);
+    this.lastMessage = '';
+    this.setPhase('connected', '已连接', '');
+    if (this.listener !== undefined) {
+      this.listener.onSessionReady(info);
+    }
+  }
+
+  private pickDisplay(event: NativeEvent): PeerDisplayInfo | undefined {
+    const displays = this.adapter.parseDisplays(event.displays);
+    if (displays.length === 0) {
+      return undefined;
+    }
+    const current = Number(event.current_display ?? '0');
+    if (Number.isInteger(current) && current >= 0 && current < displays.length) {
+      return displays[current];
+    }
+    return displays[0];
+  }
+
+  private onMessageBox(event: NativeEvent): void {
+    const type = event.type ?? '';
+    const title = event.title ?? '';
+    const text = event.text ?? '';
+    const message = title.length > 0 ? title + '：' + text : text;
+    if (type === 'input-password' || type === 're-input-password') {
+      if (this.phase === 'connected') {
+        // A prompt that arrives after authentication is stale; never reopen the dialog for it.
+        return;
+      }
+      this.lastMessage = message;
+      this.setPhase('authenticating', '等待密码验证', '');
+      if (this.listener !== undefined) {
+        this.listener.onPasswordRequired(message, type === 're-input-password');
+      }
+      return;
+    }
+    if (type === 'input-2fa') {
+      this.lastMessage = message;
+      if (this.listener !== undefined) {
+        this.listener.onTwoFactorRequired(message);
+      }
+      return;
+    }
+    if (message.length > 0) {
+      this.lastMessage = message;
+    }
+    if (this.phase === 'connected') {
+      // Informational during a session (waiting for the first frame, relay hints).
+      if (message.length > 0) {
+        this.notice(message);
+      }
+      return;
+    }
+    if (title.trim() === 'Connection Error') {
+      this.failConnect(message.length > 0 ? message : '连接失败');
+      return;
+    }
+    if (this.phase === 'connecting' && message.length > 0) {
+      this.setPhase('connecting', message, '');
+    }
+  }
+
+  private failConnect(reason: string): void {
+    this.stopPolling();
+    this.engine.releaseAll('disconnect');
+    this.adapter.closeSession();
+    this.session = new SessionInfo();
+    this.closing = false;
+    this.setPhase('failed', '', reason);
+    if (this.listener !== undefined) {
+      this.listener.onSessionEnded(reason, false, false);
+    }
+  }
+
+  private endSession(reason: string, unexpected: boolean): void {
+    const wasConnected = this.phase === 'connected';
+    this.stopPolling();
+    this.engine.releaseAll('disconnect');
+    this.adapter.closeSession();
+    this.session = new SessionInfo();
+    this.viewport.resetZoom();
+    this.closing = false;
+    if (wasConnected) {
+      this.setPhase('idle', '', '');
+    } else {
+      this.setPhase('failed', '', reason);
+    }
+    if (this.listener !== undefined) {
+      this.listener.onSessionEnded(reason, unexpected, wasConnected);
+    }
+  }
+}

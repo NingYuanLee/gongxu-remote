@@ -1,0 +1,42 @@
+# 灵栖远控（lingqiRemote）
+
+为手机双手办公设计的原生鸿蒙远程桌面主控端。首台目标设备：华为 Pura 80 Pro；被控端：Windows 11 + RustDesk 1.5.5。
+
+- 中文显示名：灵栖远控；英文显示名、工程名、目录名：`lingqiRemote`
+- 调试包名（临时）：`com.lingqi.lingqiremote`，正式包名另定
+- 许可：AGPL-3.0，见 `LICENSE` 与 `NOTICE.md`
+- 状态：源码已编码、逻辑单测通过；**尚未编译、尚未装机**，B1–B5 与真机验收全部待测，见 `PROGRESS.md`
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `AppScope/` | 应用级配置与名称资源（中文「灵栖远控」，英文 `lingqiRemote`） |
+| `entry/src/main/ets/engine/` | 交互引擎：触点分流、修饰键、右键模式、缩放平移。纯 TypeScript，可在 Node 下单测 |
+| `entry/src/main/ets/util/` | 目标解析（ID / IPv4）与服务器地址、公钥校验 |
+| `entry/src/main/ets/adapter/` | 远控适配层，唯一接触 `rustdesk-ohrs` HAR 的模块 |
+| `entry/src/main/ets/model/` | 连接状态机、本地持久化、数据模型 |
+| `entry/src/main/ets/view/`、`pages/` | 管理页（连接 / 设置）、控制页、侧键栏 |
+| `libs/rustdesk-ohrs.har` | 候选 RustDesk 原生内核，未修改，来源见 `NOTICE.md` |
+| `tests/` | 逻辑单测（Node 内置测试运行器） |
+| `tools/` | 图标生成脚本、源码静态自检脚本 |
+
+## 本地验证（不需要鸿蒙工具链）
+
+```powershell
+# 逻辑单测：交互引擎、视口、目标解析、服务器校验
+node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts
+
+# 源码静态自检：编码、括号配平、空白
+python tools/check_sources.py
+```
+
+## 构建与安装
+
+需要 DevEco Studio 及其配套的 SDK、hvigor、ohpm、hdc，本机当前未安装。安装、登录、签名与手机授权步骤见 `PROGRESS.md` 的「需要机主操作」。
+
+## 边界
+
+- 不预置、不回退到任何公共服务器。ID 服务器、中继服务器、公钥由机主在手机「设置」页填写，只保存在本机。
+- 不保存密码。密码由机主在手机端输入后直接交给内核认证，不写入代码、日志或 Git。
+- 真实地址、设备 ID、公钥、签名材料、输入内容不进入源码、测试夹具与提交记录。

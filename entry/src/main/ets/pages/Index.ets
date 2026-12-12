@@ -1,0 +1,633 @@
+import { AppController, AppListener, AppPhase } from '../model/AppController';
+import { DeviceRecord, ServerConfigData, SessionInfo } from '../model/Models';
+import { ControlView } from '../view/ControlView';
+import { ManageView } from '../view/ManageView';
+
+/** Root page: the management page (connect / settings) and the full-screen control page. */
+@Entry
+@Component
+struct Index {
+  @State screen: string = 'manage';
+  @State tab: string = 'connect';
+  @State phase: string = 'idle';
+  @State statusText: string = '';
+  @State errorText: string = '';
+  @State noticeText: string = '';
+  @State warningText: string = '';
+  @State needsSettings: boolean = false;
+  @State devices: DeviceRecord[] = [];
+  @State server: ServerConfigData = new ServerConfigData();
+  @State session: SessionInfo = new SessionInfo();
+  @State controlAllowed: boolean = true;
+  @State targetInput: string = '';
+  @State passwordVisible: boolean = false;
+  @State passwordMessage: string = '';
+  @State passwordError: string = '';
+  @State passwordInput: string = '';
+  @State twoFactorVisible: boolean = false;
+  @State twoFactorMessage: string = '';
+  @State twoFactorInput: string = '';
+  @State confirmVisible: boolean = false;
+  @State confirmDevice: DeviceRecord = new DeviceRecord();
+  @State exitVisible: boolean = false;
+  @State endVisible: boolean = false;
+  @State endMessage: string = '';
+  @State saveVisible: boolean = false;
+  @State saveAlias: string = '';
+  @State saveError: string = '';
+  @State saveOffer: boolean = false;
+  @State banner: string = '';
+  @State imeOpen: boolean = false;
+  @State hideImeSeq: number = 0;
+  private controller: AppController = AppController.get();
+  private lastConnectInput: string = '';
+  private pendingSaved: DeviceRecord | undefined = undefined;
+
+  private listener: AppListener = {
+    onPhaseChanged: (phase: AppPhase, status: string, error: string): void => {
+      this.phase = phase;
+      this.statusText = status;
+      this.errorText = error;
+      this.needsSettings = error.startsWith('请先设置');
+      this.warningText = this.controller.warning;
+      if (phase === 'idle' || phase === 'failed') {
+        this.passwordVisible = false;
+        this.passwordInput = '';
+        this.twoFactorVisible = false;
+        this.twoFactorInput = '';
+      }
+    },
+    onPasswordRequired: (message: string, retry: boolean): void => {
+      this.passwordMessage = message;
+      this.passwordError = retry ? '密码不正确，请重新输入' : '';
+      this.passwordInput = '';
+      this.passwordVisible = true;
+    },
+    onTwoFactorRequired: (message: string): void => {
+      this.twoFactorMessage = message;
+      this.twoFactorInput = '';
+      this.twoFactorVisible = true;
+    },
+    onSessionReady: (info: SessionInfo): void => {
+      this.session = info;
+      this.controlAllowed = true;
+      this.errorText = '';
+      this.statusText = '';
+      this.noticeText = '';
+      this.banner = info.remoteSizeKnown ? '' : '未取得远端分辨率，触控定位可能不准。';
+      this.saveOffer = !this.controller.isTargetSaved();
+      this.screen = 'control';
+    },
+    onSessionEnded: (reason: string, unexpected: boolean, wasConnected: boolean): void => {
+      this.passwordVisible = false;
+      this.passwordInput = '';
+      this.twoFactorVisible = false;
+      this.twoFactorInput = '';
+      this.imeOpen = false;
+      this.session = new SessionInfo();
+      this.saveOffer = false;
+      if (this.screen === 'control') {
+        this.screen = 'manage';
+        this.tab = 'connect';
+        if (unexpected) {
+          this.endMessage = reason;
+          this.endVisible = true;
+        } else {
+          this.noticeText = '已断开连接';
+        }
+      }
+    },
+    onDevicesChanged: (devices: DeviceRecord[]): void => {
+      this.devices = devices;
+      this.saveOffer = this.screen === 'control' && !this.controller.isTargetSaved();
+    },
+    onServerChanged: (config: ServerConfigData): void => {
+      this.server = config;
+    },
+    onControlPermissionChanged: (allowed: boolean): void => {
+      this.controlAllowed = allowed;
+    },
+    onNotice: (message: string): void => {
+      this.banner = message;
+    }
+  };
+
+  aboutToAppear(): void {
+    this.controller.attach(this.listener);
+    const context = this.getUIContext().getHostContext();
+    if (context !== undefined) {
+      this.controller.start(context);
+    } else {
+      this.errorText = '无法取得应用上下文';
+    }
+    this.devices = this.controller.devices.slice();
+    this.server = this.controller.server;
+    this.warningText = this.controller.warning;
+  }
+
+  aboutToDisappear(): void {
+    this.controller.detach();
+  }
+
+  onPageHide(): void {
+    this.controller.onBackground();
+  }
+
+  onBackPress(): boolean {
+    if (this.passwordVisible) {
+      this.passwordVisible = false;
+      this.passwordInput = '';
+      return true;
+    }
+    if (this.twoFactorVisible) {
+      this.twoFactorVisible = false;
+      this.twoFactorInput = '';
+      return true;
+    }
+    if (this.confirmVisible) {
+      this.confirmVisible = false;
+      return true;
+    }
+    if (this.saveVisible) {
+      this.saveVisible = false;
+      return true;
+    }
+    if (this.endVisible) {
+      this.endVisible = false;
+      return true;
+    }
+    if (this.exitVisible) {
+      this.exitVisible = false;
+      return true;
+    }
+    if (this.screen === 'control') {
+      if (this.imeOpen) {
+        this.hideImeSeq += 1;
+        return true;
+      }
+      this.exitVisible = true;
+      return true;
+    }
+    if (this.tab === 'settings') {
+      this.tab = 'connect';
+      return true;
+    }
+    return false;
+  }
+
+  build() {
+    Stack() {
+      if (this.screen === 'control') {
+        ControlView({
+          session: this.session,
+          controlAllowed: this.controlAllowed,
+          saveOffer: this.saveOffer,
+          banner: this.banner,
+          imeOpen: this.imeOpen,
+          hideImeSeq: this.hideImeSeq,
+          onDisconnect: (): void => {
+            this.exitVisible = true;
+          },
+          onSaveDevice: (): void => {
+            this.saveAlias = '';
+            this.saveError = '';
+            this.saveVisible = true;
+          }
+        })
+      } else {
+        ManageView({
+          devices: this.devices,
+          server: this.server,
+          phase: this.phase,
+          statusText: this.statusText,
+          errorText: this.errorText,
+          noticeText: this.noticeText,
+          warningText: this.warningText,
+          initError: this.controller.initError,
+          needsSettings: this.needsSettings,
+          targetInput: this.targetInput,
+          tab: this.tab,
+          onConnect: (raw: string, saved?: DeviceRecord): void => {
+            this.handleConnect(raw, saved);
+          },
+          onCancel: (): void => {
+            this.controller.cancelConnect();
+          },
+          onShowPassword: (): void => {
+            this.passwordError = '';
+            this.passwordVisible = true;
+          },
+          onSaveServer: (config: ServerConfigData): string => this.handleSaveServer(config),
+          onRename: (id: string, alias: string): void => {
+            this.controller.renameDevice(id, alias);
+          },
+          onRemove: (id: string): void => {
+            this.controller.removeDevice(id);
+          }
+        })
+      }
+
+      if (this.passwordVisible) {
+        this.passwordPanel()
+      }
+      if (this.twoFactorVisible) {
+        this.twoFactorPanel()
+      }
+      if (this.confirmVisible) {
+        this.confirmPanel()
+      }
+      if (this.exitVisible) {
+        this.exitPanel()
+      }
+      if (this.endVisible) {
+        this.endPanel()
+      }
+      if (this.saveVisible) {
+        this.savePanel()
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  panelBackdrop() {
+    Column()
+      .width('100%')
+      .height('100%')
+      .backgroundColor('#66000000')
+  }
+
+  @Builder
+  passwordPanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('需要密码')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        if (this.passwordMessage.length > 0) {
+          Text(this.passwordMessage)
+            .fontSize(13)
+            .fontColor('#5F6368')
+            .width('100%')
+        }
+        if (this.passwordError.length > 0) {
+          Text(this.passwordError)
+            .fontSize(13)
+            .fontColor('#B3261E')
+            .width('100%')
+        }
+        TextInput({ placeholder: '输入远程密码', text: this.passwordInput })
+          .type(InputType.Password)
+          .height(44)
+          .fontSize(15)
+          .backgroundColor('#F5F6F8')
+          .borderRadius(10)
+          .onChange((value: string) => {
+            this.passwordInput = value;
+          })
+          .onSubmit(() => {
+            this.submitPassword();
+          })
+        Row({ space: 12 }) {
+          Button('稍后')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.passwordVisible = false;
+              this.passwordInput = '';
+            })
+          Button('验证')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#2A5BD7')
+            .onClick(() => {
+              this.submitPassword();
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  twoFactorPanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('两步验证')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        if (this.twoFactorMessage.length > 0) {
+          Text(this.twoFactorMessage)
+            .fontSize(13)
+            .fontColor('#5F6368')
+            .width('100%')
+        }
+        TextInput({ placeholder: '输入验证码', text: this.twoFactorInput })
+          .height(44)
+          .fontSize(15)
+          .backgroundColor('#F5F6F8')
+          .borderRadius(10)
+          .onChange((value: string) => {
+            this.twoFactorInput = value;
+          })
+          .onSubmit(() => {
+            this.submitTwoFactor();
+          })
+        Row({ space: 12 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.twoFactorVisible = false;
+              this.twoFactorInput = '';
+            })
+          Button('提交')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#2A5BD7')
+            .onClick(() => {
+              this.submitTwoFactor();
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  confirmPanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('服务器已变更')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        Text('「' + (this.confirmDevice.alias.length > 0 ? this.confirmDevice.alias : this.confirmDevice.display) +
+          '」保存时使用的服务器与当前设置不同，相同的数字 ID 可能对应另一台电脑。仍然连接？')
+          .fontSize(13)
+          .fontColor('#5F6368')
+          .width('100%')
+        Row({ space: 12 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.confirmVisible = false;
+            })
+          Button('仍然连接')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#2A5BD7')
+            .onClick(() => {
+              this.confirmVisible = false;
+              this.startConnect(this.pendingSaved !== undefined ? this.pendingSaved.value : this.targetInput, this.pendingSaved);
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  exitPanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('断开连接')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        Text('断开后返回「连接」，已保存的设备保留。')
+          .fontSize(13)
+          .fontColor('#5F6368')
+          .width('100%')
+        Row({ space: 12 }) {
+          Button('继续控制')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.exitVisible = false;
+            })
+          Button('断开')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#B3261E')
+            .onClick(() => {
+              this.exitVisible = false;
+              this.controller.disconnect();
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  endPanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('连接已断开')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        Text(this.endMessage.length > 0 ? this.endMessage : '远端连接已结束')
+          .fontSize(13)
+          .fontColor('#5F6368')
+          .width('100%')
+        Row({ space: 12 }) {
+          Button('返回')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.endVisible = false;
+            })
+          Button('重连')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#2A5BD7')
+            .onClick(() => {
+              this.endVisible = false;
+              this.startConnect(this.lastConnectInput);
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  savePanel() {
+    Stack() {
+      this.panelBackdrop()
+      Column({ space: 12 }) {
+        Text('保存设备')
+          .fontSize(16)
+          .fontColor('#1F2329')
+          .width('100%')
+        if (this.saveError.length > 0) {
+          Text(this.saveError)
+            .fontSize(13)
+            .fontColor('#B3261E')
+            .width('100%')
+        }
+        TextInput({ placeholder: '输入别名，可留空', text: this.saveAlias })
+          .height(44)
+          .fontSize(15)
+          .backgroundColor('#F5F6F8')
+          .borderRadius(10)
+          .onChange((value: string) => {
+            this.saveAlias = value;
+          })
+          .onSubmit(() => {
+            this.saveDevice();
+          })
+        Row({ space: 12 }) {
+          Button('以后再说')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .fontColor('#1F2329')
+            .backgroundColor('#E4E6EA')
+            .onClick(() => {
+              this.saveVisible = false;
+            })
+          Button('保存')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#2A5BD7')
+            .onClick(() => {
+              this.saveDevice();
+            })
+        }
+        .width('100%')
+      }
+      .width('86%')
+      .padding(20)
+      .backgroundColor('#FFFFFF')
+      .borderRadius(14)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private handleConnect(raw: string, saved?: DeviceRecord): void {
+    this.noticeText = '';
+    if (saved !== undefined && this.controller.savedDeviceNeedsConfirmation(saved)) {
+      this.pendingSaved = saved;
+      this.confirmDevice = saved;
+      this.confirmVisible = true;
+      return;
+    }
+    this.startConnect(raw, saved);
+  }
+
+  private startConnect(raw: string, saved?: DeviceRecord): void {
+    this.lastConnectInput = saved !== undefined ? saved.value : raw;
+    const error = this.controller.connect(raw, saved);
+    this.warningText = this.controller.warning;
+    if (error.length > 0) {
+      this.errorText = error;
+      this.needsSettings = error.startsWith('请先设置');
+    }
+  }
+
+  private handleSaveServer(config: ServerConfigData): string {
+    const error = this.controller.saveServer(config);
+    this.warningText = this.controller.warning;
+    if (error.length === 0) {
+      this.errorText = '';
+      this.needsSettings = false;
+      this.noticeText = '服务器设置已保存';
+    }
+    return error;
+  }
+
+  private submitPassword(): void {
+    const error = this.controller.submitPassword(this.passwordInput);
+    this.passwordInput = '';
+    if (error.length > 0) {
+      this.passwordError = error;
+      return;
+    }
+    this.passwordError = '';
+    this.passwordVisible = false;
+  }
+
+  private submitTwoFactor(): void {
+    const error = this.controller.submitTwoFactor(this.twoFactorInput);
+    this.twoFactorInput = '';
+    if (error.length > 0) {
+      this.twoFactorMessage = error;
+      return;
+    }
+    this.twoFactorVisible = false;
+  }
+
+  private saveDevice(): void {
+    const error = this.controller.saveDevice(this.saveAlias);
+    if (error.length > 0) {
+      this.saveError = error;
+      return;
+    }
+    this.saveVisible = false;
+    this.saveOffer = false;
+  }
+}

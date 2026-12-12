@@ -1,0 +1,5 @@
+# Obfuscation is disabled for debug builds. Rules are added before any release.
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation
