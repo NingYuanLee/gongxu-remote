@@ -1,5 +1,5 @@
 {
-  "modelVersion": "6.1.0",
+  "modelVersion": "26.0.1",
   "description": "灵栖远控 lingqiRemote：鸿蒙手机远控 Windows 的自研主控端，界面、触控引擎与会话适配层为自研，通信内核复用 RustDesk 原生 HAR。",
   "author": "lingqi",
   "license": "AGPL-3.0",

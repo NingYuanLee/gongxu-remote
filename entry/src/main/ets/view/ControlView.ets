@@ -78,12 +78,10 @@ export struct ControlView {
       this.panX = panX;
       this.panY = panY;
     });
-    this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
   }
 
   aboutToDisappear(): void {
     this.controller.setViewportObserver(undefined);
-    this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET);
     this.controller.engine.releaseAll('leave');
     if (this.surfaceId.length > 0) {
       this.controller.unbindSurface();
@@ -98,7 +96,7 @@ export struct ControlView {
 
   build() {
     Column() {
-      this.toolbar()
+      this.sessionBar()
 
       Row() {
         if (this.sideKeysVisible) {
@@ -168,10 +166,11 @@ export struct ControlView {
         .height(1)
         .opacity(0)
         .onWillInsert((info: InsertValue): boolean => {
-          if (info.previewText !== undefined && info.previewText.length > 0) {
-            return true;
+          // onWillInsert does not fire for preview or candidate operations, so insertValue is committed text.
+          if (info.insertValue.length > 0) {
+            this.controller.sendText(info.insertValue);
           }
-          this.controller.sendText(info.insertText);
+          this.imeText = '';
           return false;
         })
         .onWillDelete((info: DeleteValue): boolean => {
@@ -197,7 +196,7 @@ export struct ControlView {
   }
 
   @Builder
-  toolbar() {
+  sessionBar() {
     Row({ space: 8 }) {
       Text(this.sessionLabel())
         .fontSize(13)

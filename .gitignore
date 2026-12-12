@@ -17,3 +17,10 @@
 **/oh_modules
 *.log
 /tests/out
+
+# 签名材料：不进仓库（见 DECISIONS.md 25）
+*.p12
+*.cer
+*.csr
+*.p7b
+*.pem

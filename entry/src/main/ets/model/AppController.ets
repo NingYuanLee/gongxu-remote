@@ -37,15 +37,15 @@ const FALLBACK_REMOTE_HEIGHT = 1080;
 export type AppPhase = 'idle' | 'connecting' | 'authenticating' | 'connected' | 'failed';
 
 export interface AppListener {
-  onPhaseChanged(phase: AppPhase, status: string, error: string): void;
-  onPasswordRequired(message: string, retry: boolean): void;
-  onTwoFactorRequired(message: string): void;
-  onSessionReady(info: SessionInfo): void;
-  onSessionEnded(reason: string, unexpected: boolean, wasConnected: boolean): void;
-  onDevicesChanged(devices: DeviceRecord[]): void;
-  onServerChanged(config: ServerConfigData): void;
-  onControlPermissionChanged(allowed: boolean): void;
-  onNotice(message: string): void;
+  onPhaseChanged: (phase: AppPhase, status: string, error: string) => void;
+  onPasswordRequired: (message: string, retry: boolean) => void;
+  onTwoFactorRequired: (message: string) => void;
+  onSessionReady: (info: SessionInfo) => void;
+  onSessionEnded: (reason: string, unexpected: boolean, wasConnected: boolean) => void;
+  onDevicesChanged: (devices: DeviceRecord[]) => void;
+  onServerChanged: (config: ServerConfigData) => void;
+  onControlPermissionChanged: (allowed: boolean) => void;
+  onNotice: (message: string) => void;
 }
 
 export type ViewportObserver = (zoom: number, panX: number, panY: number) => void;
@@ -552,6 +552,11 @@ export class AppController {
     }
   }
 
+  /** True once the session left the active phases. A method keeps the narrowing inside pollOnce from hiding it. */
+  private isSessionOver(): boolean {
+    return this.phase === 'idle' || this.phase === 'failed';
+  }
+
   private pollOnce(): void {
     if (this.phase !== 'connecting' && this.phase !== 'authenticating' && this.phase !== 'connected') {
       this.stopPolling();
@@ -581,7 +586,7 @@ export class AppController {
     }
     for (let index = 0; index < events.length; index++) {
       this.handleEvent(events[index]);
-      if (this.phase === 'idle' || this.phase === 'failed') {
+      if (this.isSessionOver()) {
         return;
       }
     }

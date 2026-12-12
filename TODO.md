@@ -1,21 +1,24 @@
 # 待办
 
-## 需要机主操作（阻塞 B 阶段）
+## 需要机主操作（当前唯一阻塞）
 
-1. 从[华为官方开发工具页](https://developer.huawei.com/consumer/cn/deveco-studio/)下载并安装 DevEco Studio 26.0.0 Release，SDK 随 IDE 安装。首次启动登录华为开发者账号。
-2. 在 DevEco Studio 的 Project Structure → Signing Configs 勾选自动调试签名。
-3. 在手机「设置」页填写自建 ID 服务器、中继服务器与公钥。
+1. 用数据线把手机接回电脑。
+2. 在 DevEco Studio 登录华为开发者账号（账号与口令由机主本人输入）。
+3. File → Project Structure → Project → Signing Configs → 勾选 Automatically generate signature（HarmonyOS 工程同时勾 Support HarmonyOS）→ Apply。
+4. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤。
 
-已完成：手机开发者选项、USB 调试与本机授权；手机系统为 HarmonyOS 7（API 26.0.0）。
+备选：自动签名不可用时，走 AppGallery Connect 手动签名（调试证书、登记调试设备、调试 Profile）。
 
-## 开发侧（工具链到位后）
+## 开发侧
 
-1. 按 IDE 实际版本对齐 `modelVersion` 与 SDK 版本；改 SDK 版本前先用 Tools → API Change Assistant 核对 20→26 的 API 变化并逐条处理。然后用 IDE 配套 `ohpm` 同步依赖、`hvigorw` 构建 debug HAP，定位首批编译错误。
-2. 跑通空白页与初始化，确认 HAR 加载无缺失符号。
-3. 逐项验证 B1–B5 并记录证据。
-4. 四键真机验收 01–05，通过后补齐其余六键。
-5. 验证 IME 拦截对中文组字的实际行为，必要时改方案。
-6. 完成 06–09，补齐横竖屏与键盘避让细节。
+1. 签名后用 `tools\build_hap.ps1` 构建并校验签名，交付 HAP 与安装步骤（手机直接安装；被拦截时 `hdc install`）。
+2. 手机回来后先试一次 `hdc install` 未签名包，确认「未签名不可装」这一前提（预期失败）。
+3. 跑通空白页与初始化，确认 HAR 加载无缺失符号（B1）。
+4. 逐项验证 B2–B5 并记录证据。
+5. 四键真机验收 01–05，通过后补齐其余六键。
+6. 验证 IME 拦截对中文组字的实际行为，必要时改方案。
+7. 第二阶段：十键、中文连续输入、键盘避让（评估 RESIZE 与 OFFSET）、缩放与横竖屏细节、06–09。
+8. 20→26 的 API 行为变化逐条核对：当前编译无告警，但行为差异仍需真机确认（XComponent、触摸事件、输入法回调、Preferences、window、display、hilog、FocusController）。
 
 ## 已知风险
 
@@ -24,7 +27,8 @@
 | `usingPublicServer` 可能不可靠 | 公共服务器回退守卫失效 | B2 实测空配置与自建配置两种情形 |
 | IP 直连路径未实测 | M3 无法完成 | 在授权环境分别测直连可用与不可用 |
 | 原生帧居中假设 | 缩放后坐标偏移 | B3 与 05 用四角点击核对 |
-| IME 组字语义 | 中文输入重复或丢字 | 08 实测；不行则改为上屏后发送 |
+| IME 组字语义 | 中文输入重复、丢字或本地残留 | 08 实测；不行则改为上屏后发送 |
+| 键盘避让推迟 | 键盘弹出时画面底部被遮挡 | 第二阶段用真机比较 RESIZE 与 OFFSET 后再定 |
 | 指纹确认接口未知 | 首次直连可能卡在确认 | 查上游与内核行为，必要时补桥接 |
 
 ## 可选增强（HAR 已导出，待评估）

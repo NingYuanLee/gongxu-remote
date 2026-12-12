@@ -5,7 +5,7 @@
 - 中文显示名：灵栖远控；英文显示名、工程名、目录名：`lingqiRemote`
 - 调试包名（临时）：`com.lingqi.lingqiremote`，正式包名另定
 - 许可：AGPL-3.0，见 `LICENSE` 与 `NOTICE.md`
-- 状态：源码已编码、逻辑单测通过；**尚未编译、尚未装机**，B1–B5 与真机验收全部待测，见 `PROGRESS.md`
+- 状态：调试 HAP 已构建（**未签名**）、逻辑单测通过；尚未签名、尚未装机，B1–B5 与真机验收待测，见 `PROGRESS.md`
 
 ## 目录
 
@@ -19,21 +19,28 @@
 | `entry/src/main/ets/view/`、`pages/` | 管理页（连接 / 设置）、控制页、侧键栏 |
 | `libs/rustdesk-ohrs.har` | 候选 RustDesk 原生内核，未修改，来源见 `NOTICE.md` |
 | `tests/` | 逻辑单测（Node 内置测试运行器） |
-| `tools/` | 图标生成脚本、源码静态自检脚本 |
+| `tools/` | 构建脚本、图标生成脚本、源码静态自检脚本 |
 
 ## 本地验证（不需要鸿蒙工具链）
 
-```powershell
+⟦FENCE⟧powershell
 # 逻辑单测：交互引擎、视口、目标解析、服务器校验
 node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
 
 # 源码静态自检：编码、括号配平、空白
 python tools/check_sources.py
-```
+⟦FENCE⟧
 
 ## 构建与安装
 
-需要 DevEco Studio 及其配套的 SDK、hvigor、ohpm、hdc，本机当前未安装。安装、登录、签名与手机授权步骤见 `PROGRESS.md` 的「需要机主操作」。
+需要 DevEco Studio 及其配套的 SDK、hvigor、ohpm、hdc。本机已安装 DevEco Studio 26.0.1.450（`D:\Program Files\Huawei\DevEco Studio`）。
+
+⟦FENCE⟧powershell
+# 一键构建调试 HAP：使用 IDE 自带工具链；配置了签名时产出可安装的签名包，否则产出未签名包
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_hap.ps1
+⟦FENCE⟧
+
+签名与装机：真机调试必须签名，自动签名需要登录华为账号并连接真机，步骤见 `PROGRESS.md` 的「需要机主操作」。签名材料不进入 Git。
 
 ## 边界
 

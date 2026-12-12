@@ -28,6 +28,7 @@ import type {
   KeyPressEvent,
   KeyUpEvent,
   LogicalInputEvent,
+  Modifiers,
   PointerDownEvent,
   PointerMoveEvent,
   PointerUpEvent,
@@ -313,8 +314,7 @@ export class RustDeskAdapter implements InputSink {
     }
   }
 
-  private sendKey(sessionId: string, name: string, down: boolean, press: boolean,
-    modifiers: { alt: boolean; ctrl: boolean; shift: boolean; command: boolean }): void {
+  private sendKey(sessionId: string, name: string, down: boolean, press: boolean, modifiers: Modifiers): void {
     const payload = new KeyPayload(name, down, press, modifiers.alt, modifiers.ctrl, modifiers.shift, modifiers.command);
     sessionInputKey(sessionId, JSON.stringify(payload));
   }
