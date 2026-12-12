@@ -2,10 +2,11 @@
 
 ## 需要机主操作（当前唯一阻塞）
 
-1. 用数据线把手机接回电脑。
-2. 在 DevEco Studio 登录华为开发者账号（账号与口令由机主本人输入）。
-3. File → Project Structure → Project → Signing Configs → 勾选 Automatically generate signature（HarmonyOS 工程同时勾 Support HarmonyOS）→ Apply。
-4. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤。
+1. 让手机连上电脑：有线（数据线，USB 调试已开，弹窗点允许），或无线（手机与电脑同一 Wi-Fi，手机「开发人员选项 → 无线调试」打开，把页面上的 IP 与端口发我，我执行 `hdc tconn <ip>:<port>`，首次连接手机点允许）。
+2. File → Project Structure → Project → Signing Configs → 勾选 Automatically generate signature（若界面出现 Support HarmonyOS 一并勾选）→ Apply。
+3. 告知「已签名」，我重新构建并交付可安装的 HAP 与安装步骤。
+
+华为开发者账号已在 IDE 登录（2026-12-12）；登录本身不生成签名材料。
 
 备选：自动签名不可用时，走 AppGallery Connect 手动签名（调试证书、登记调试设备、调试 Profile）。
 
@@ -24,7 +25,7 @@
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| 内核回读格式可能与预期不同（例如公钥被规范化、地址带默认端口） | 保存设置或按 ID 连接被误阻止 | B2 实测：确认正常回读能通过；若被阻止，对照界面提示与 `runtimeGetServerConfig` 的原始回读再调整比较规则 |
+| 内核回读的规范化细节未实测（字段名与信封已静态核对：上游读 `response.config` 与 `message`，字段为 camelCase；公钥是否被规范化、地址是否带默认端口仍未知） | 保存设置或按 ID 连接被误阻止 | B2 实测：确认正常回读能通过；若被阻止，界面会指出是哪个字段不一致，再对照 `runtimeGetServerConfig` 的原始回读调整比较规则 |
 | IP 直连路径未实测 | M3 无法完成 | 在授权环境分别测直连可用与不可用 |
 | 原生帧居中假设 | 缩放后坐标偏移 | B3 与 05 用四角点击核对 |
 | IME 组字语义 | 中文输入重复、丢字或本地残留 | 08 实测；不行则改为上屏后发送 |
