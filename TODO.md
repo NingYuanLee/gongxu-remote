@@ -10,6 +10,13 @@
 
 备选：自动签名不可用时，走 AppGallery Connect 手动签名（调试证书、登记调试设备、调试 Profile）。
 
+## 模拟器路线（不解决签名）
+
+1. 替身包已就绪：`tools\build_emu_hap.ps1` 产出 `..\work\emu-build\out\lingqiRemote-emu-unsigned.hap`（不链接内核、未签名）。
+2. 机主需在 DevEco Studio 接受 HarmonyOS SDK 协议、下载 x86_64 系统镜像、确认虚拟化可用（当前 WMI 报告固件虚拟化未启用、已有 hypervisor），并启动模拟器。
+3. 模拟器在线后用 `tools\deploy.ps1 -HapPath <替身包> -SkipVerify -EvidenceDir tests\out\emu` 装机并抓日志，按 `tools\emu\EmuKernel.ets` 顶部的场景表逐个验证界面与状态机。
+4. 替身包不验证内核 B1–B5，也不能装到真机。
+
 ## 开发侧
 
 1. 签名后用 `tools\build_hap.ps1` 构建并校验签名，交付 HAP 与安装步骤（手机直接安装；被拦截时 `hdc install`）。

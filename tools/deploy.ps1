@@ -16,7 +16,10 @@ param(
     [switch]$SkipBuild,
     [switch]$DryRun,
     [int]$LogSeconds = 20,
-    [string]$Serial = ''
+    [string]$Serial = '',
+    [string]$HapPath = '',
+    [switch]$SkipVerify,
+    [string]$EvidenceDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +30,7 @@ $hdc = Join-Path $ide 'sdk\default\openharmony\toolchains\hdc.exe'
 $java = Join-Path $ide 'jbr\bin\java.exe'
 $signTool = Join-Path $ide 'sdk\default\openharmony\toolchains\lib\hap-sign-tool.jar'
 $outDir = Join-Path $root 'entry\build\default\outputs\default'
-$evidence = Join-Path $root 'tests\out\device'
+$evidence = if ($EvidenceDir -ne '') { $EvidenceDir } else { Join-Path $root 'tests\out\device' }
 $bundle = 'com.lingqi.lingqiremote'
 $ability = 'EntryAbility'
 
@@ -53,6 +56,10 @@ function Invoke-Hdc {
 }
 
 function Select-Hap {
+    if ($HapPath -ne '') {
+        if (-not (Test-Path -LiteralPath $HapPath)) { throw ('指定的包不存在：' + $HapPath) }
+        return (Get-Item -LiteralPath $HapPath)
+    }
     $signed = @(Get-ChildItem -LiteralPath $outDir -Filter '*.hap' -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -notmatch 'unsigned' } |
         Sort-Object LastWriteTime -Descending)
@@ -60,7 +67,9 @@ function Select-Hap {
     return $null
 }
 
-foreach ($tool in @($hdc, $java, $signTool)) {
+$required = @($hdc)
+if (-not $SkipVerify) { $required += @($java, $signTool) }
+foreach ($tool in $required) {
     if (-not (Test-Path -LiteralPath $tool)) { throw ('缺少工具：' + $tool) }
 }
 
@@ -71,12 +80,20 @@ if ($DryRun) {
     Write-Host ('工具：hdc / java / hap-sign-tool 均存在')
     Write-Host ('选中的包：' + $(if ($hap) { $hap.Name + '（' + $hap.Length + ' 字节）' } else { '无（只有未签名包，需要先完成签名）' }))
     Write-Host '计划步骤：'
-    Write-Host '  1. 构建：tools\build_hap.ps1（-SkipBuild 可跳过）'
-    Write-Host '  2. 验签：hap-sign-tool verify-app'
+    if ($HapPath -ne '') {
+        Write-Host '  1. 构建：跳过（使用 -HapPath 指定的包）'
+    } else {
+        Write-Host '  1. 构建：tools\build_hap.ps1（-SkipBuild 可跳过）'
+    }
+    if ($SkipVerify) {
+        Write-Host '  2. 验签：跳过（-SkipVerify，用于未签名的模拟器替身包）'
+    } else {
+        Write-Host '  2. 验签：hap-sign-tool verify-app'
+    }
     Write-Host '  3. 装机：hdc install -r <hap>'
     Write-Host ('  4. 启动：hdc shell aa start -a ' + $ability + ' -b ' + $bundle)
-    Write-Host ('  5. 日志：hdc shell hilog 抓 ' + $LogSeconds + ' 秒 → tests\out\device\hilog-all.txt 与 hilog-app.txt')
-    Write-Host '  6. 截图：hdc shell snapshot_display（失败时改用 screenshot）→ tests\out\device\screen.jpeg'
+    Write-Host ('  5. 日志：hdc shell hilog 抓 ' + $LogSeconds + ' 秒 → ' + (Join-Path $evidence 'hilog-all.txt') + ' 与 hilog-app.txt')
+    Write-Host ('  6. 截图：hdc shell snapshot_display（失败时改用 screenshot）→ ' + (Join-Path $evidence 'screen.jpeg'))
     exit 0
 }
 
@@ -97,7 +114,7 @@ New-Item -ItemType Directory -Force -Path $evidence | Out-Null
 $summary = New-Object System.Collections.Generic.List[string]
 $summary.Add('时间：' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))
 
-if (-not $SkipBuild) {
+if (($HapPath -eq '') -and (-not $SkipBuild)) {
     Write-Step '构建（tools\build_hap.ps1）'
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build_hap.ps1')
     if ($LASTEXITCODE -ne 0) { throw '构建失败' }
@@ -111,6 +128,10 @@ if (-not $hap) {
 Write-Host ('使用包：' + $hap.Name + '（' + $hap.Length + ' 字节）')
 $summary.Add('包：' + $hap.Name + ' ' + $hap.Length + ' 字节')
 
+if ($SkipVerify) {
+    Write-Step '验签：已按 -SkipVerify 跳过（未签名包，例如模拟器替身包）'
+    $summary.Add('验签：跳过')
+} else {
 Write-Step '验签'
 $tmp = Join-Path $env:TEMP 'lingqiRemote-verify'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -124,6 +145,7 @@ if ($verifyCode -ne 0) {
 }
 Write-Host '验签通过（证书链与 Profile 已写入临时目录，未打印内容）'
 $summary.Add('验签：通过')
+}
 
 Write-Step '装机'
 $install = Invoke-Hdc -Arguments @('install', '-r', $hap.FullName) -AllowFail

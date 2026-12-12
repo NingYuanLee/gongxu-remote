@@ -15,7 +15,8 @@ from __future__ import annotations
 import pathlib
 import sys
 
-DEFAULT_DIRS = ("entry/src/main/ets", "tests")
+# tools/emu holds the stand-in kernel used by the emulator build; it is not part of the product module.
+DEFAULT_DIRS = ("entry/src/main/ets", "tests", "tools/emu")
 SUFFIXES = (".ets", ".ts", ".mjs")
 OPENERS = {"(": ")", "[": "]", "{": "}"}
 CLOSERS = {")": "(", "]": "[", "}": "{"}

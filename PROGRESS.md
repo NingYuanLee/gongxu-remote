@@ -58,14 +58,15 @@
 | 首批 ArkTS 编译错误 | 已修复 | 11 条，见 `DECISIONS.md` |
 | 调试 HAP 构建 | 已通过 | BUILD SUCCESSFUL，成员见上表 |
 | 逻辑单测 | 已通过 | 61 项全绿（新增守卫字段诊断用例后复跑） |
-| 源码静态自检 | 已通过 | `python tools/check_sources.py`，23/23（修复后复跑） |
+| 源码静态自检 | 已通过 | `python tools/check_sources.py`，24/24（含替身内核） |
 | HAR 导入核对 | 已完成 | 适配层 18 个导入名与签名逐项对照 `package/libs/index.d.ts`，全部匹配 |
 | 内核接口契约核对 | 已完成 | 与参考副本的上游调用点逐项比对：会话 ID 解析、连接选项、登录载荷、鼠标与按键载荷、服务器配置字段全部一致；查出 `usingPublicServer` 不能作为守卫依据 |
 | 独立代码审查与修复 | 已完成 | 通读全部 ArkTS 源码，发现 7 项并全部修复：等待输入时套用连接超时、输入权限跨会话污染、多显示器序号与坐标原点、设置落盘时机、页面销毁未收尾、失败连接残留旧目标；修复方式见 `DECISIONS.md` 28–31 |
 | ArkTS 禁用语法扫描 | 已通过 | `any`、`var`、`for…in`、`apply/call/bind`、`delete`、动态下标赋值均无命中 |
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 构建脚本 | 已新增 | `tools/build_hap.ps1`：构建、列出 HAP、有签名时用 `hap-sign-tool verify-app` 校验 |
-| 部署脚本 | 已新增 | `tools/deploy.ps1`：签名后一键构建、验签、装机、启动、抓日志、截图，证据写入 `tests/out/device/`（已忽略）；`-DryRun` 已在 Windows PowerShell 5.1 下实测，装机与抓日志待真机验证 |
+| 部署脚本 | 已新增 | `tools/deploy.ps1`：签名后一键构建、验签、装机、启动、抓日志、截图，证据写入 `tests/out/device/`（已忽略）；新增 `-HapPath`、`-SkipVerify`、`-EvidenceDir` 以支持未签名的模拟器替身包；`-DryRun` 两种路径均已在 Windows PowerShell 5.1 下实测，装机与抓日志待真机验证 |
+| 替身构建（模拟器） | 已通过 | `tools/build_emu_hap.ps1`：暂存目录 `..\work\emu-build\lingqiRemote`，产物 `..\work\emu-build\out\lingqiRemote-emu-unsigned.hap`（495,121 字节，未签名，无 `libs/` 成员，`ets/modules.abc` 323,828 字节）；BUILD SUCCESSFUL（34 个任务）；产品工程与产物未被改动 |
 | 服务器守卫诊断 | 已改进 | 失败时区分「内核拒绝」与「回读不一致」：拒绝时显示内核自己的原因（含逐字段 `errors`），不一致时指出具体字段；新增 `firstServerMismatch` 与单测 |
 | 独立 Git 仓库 | 已完成 | 提交记录见 `git log` |
 
@@ -76,7 +77,7 @@ node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.te
 tests 61 / pass 61 / fail 0
 
 python tools/check_sources.py
-23/23 files passed
+24/24 files passed
 
 hvigorw assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug
 BUILD SUCCESSFUL in 2 s 514 ms
@@ -118,6 +119,7 @@ BUILD SUCCESSFUL in 2 s 514 ms
 
 - **调试签名**：官方要求真机调试必须签名；自动签名需要登录华为账号，并把当前连接的设备写进证书。机主已在 IDE 登录，但手机未连接、Signing Configs 也还没勾选，所以本机仍没有签名材料，只能产出未签名包。
 - 手机不在电脑旁；可用无线调试把它连到电脑（见下），不必等机主回到电脑前。B1 的加载部分、B2–B5 与 01–05 都要等可安装的 HAP 交付后再验证。
+- 本地模拟器：替身包已就绪，但模拟器本身还要在 IDE 接受 HarmonyOS SDK 协议、下载 x86_64 镜像并确认虚拟化可用（当前 WMI 报告固件虚拟化未启用、已有 hypervisor）。替身包不能装到真机，也不验证内核。
 
 ## 需要机主操作（当前唯一阻塞）
 
@@ -136,3 +138,5 @@ BUILD SUCCESSFUL in 2 s 514 ms
 ## 下一步
 
 签名后构建并校验 → 交付 HAP → 机主安装（手机直接安装；被拦截时用 `hdc install`）→ B1–B5 → 四键真机验收 01–05 → 补齐十键、中文输入、键盘避让 → 06–09。
+
+并行：模拟器可用时先用替身包过一遍界面、状态机与触控引擎（不等签名），见 `README.md` 的「替身构建」。

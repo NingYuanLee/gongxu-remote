@@ -19,7 +19,7 @@
 | `entry/src/main/ets/view/`、`pages/` | 管理页（连接 / 设置）、控制页、侧键栏 |
 | `libs/rustdesk-ohrs.har` | 候选 RustDesk 原生内核，未修改，来源见 `NOTICE.md` |
 | `tests/` | 逻辑单测（Node 内置测试运行器） |
-| `tools/` | 构建脚本、签名后的一键部署脚本、图标生成脚本、源码静态自检脚本 |
+| `tools/` | 构建脚本、签名后的一键部署脚本、图标生成脚本、源码静态自检脚本、替身构建脚本与替身内核（`tools/emu/`） |
 
 ## 本地验证（不需要鸿蒙工具链）
 
@@ -49,6 +49,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -DryRun
 ```
 
 签名与装机：真机调试必须签名，自动签名需要登录华为账号并让设备连上电脑（数据线或无线调试），步骤见 `PROGRESS.md` 的「需要机主操作」。签名材料不进入 Git。
+
+## 替身构建（本地模拟器）
+
+内核 HAR 只有 arm64-v8a，本地模拟器是 x86_64，装不上也加载不了。替身构建产出一个**不链接内核**的未签名包，用来在模拟器上验证界面、状态机与触控引擎；它不连接任何服务器、不渲染画面，也不解决真机签名。
+
+```powershell
+# 产物：D:\tools\lingqiRemote\work\emu-build\out\lingqiRemote-emu-unsigned.hap
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_emu_hap.ps1
+
+# 模拟器在线时装机、启动、抓日志、截图（证据写入 tests\out\emu\，该目录已被忽略）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -HapPath D:\tools\lingqiRemote\work\emu-build\out\lingqiRemote-emu-unsigned.hap -SkipVerify -EvidenceDir tests\out\emu
+```
+
+脚本不改产品工程：按白名单复制到暂存目录，在副本里把适配层的内核导入换成 `tools/emu/EmuKernel.ets`，并用不含内核依赖、不含签名配置的最小配置重建 `oh-package.json5` 与两个 `build-profile.json5`。构建后会核对产物是未签名包且不含 `libs/`。
+
+场景由目标 ID 的首位数字选择（IP 目标一律走成功路径）：
+
+| 首位 | 场景 | 首位 | 场景 |
+|---|---|---|---|
+| 1 | 直接成功 | 6 | 连上 5 秒后意外断开 |
+| 2 | 需要密码 | 7 | 内核永不响应（验证应用自身超时） |
+| 3 | 第一次密码错 | 8 | 连上 5 秒后事件通道中断（验证连续失败 3 次结束会话） |
+| 4 | 密码后两步验证 | 9 | 启动会话报错 |
+| 5 | 被控端拒绝 | 0 | 连上 3 秒后收回键盘权限（验证只读拦截） |
+
+服务器设置页的守卫分支用公钥取值触发：`bad` 内核拒绝并带逐字段错误，`drift` 回读的中继服务器不一致，`driftkey` 回读的公钥不一致，`public` 回读声称在用公共服务器。
+
+替身内核只记录事件类型、坐标、按键名与文本长度，不记录输入内容、连接目标与服务器配置。
 
 ## 边界
 

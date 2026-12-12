@@ -37,3 +37,4 @@
 | 31 | 本地存储改用 `flushSync` 落盘后再报告成功；根页面销毁时停轮询、释放按键并关闭内核会话 | 异步 `flush` 未等待时「保存成功」可能只写进内存；页面销毁后轮询与内核会话仍在运行 | 已定 |
 | 32 | 26.0.1 起签名配置默认写入工程根的 `.sign/sign-config.json5`；`build-profile.json5` 里的旧配置仍生效，同名签名方案以 `.sign/` 优先 | 官方《配置调试签名》文档；本机复核时工程里既没有 `.sign/`，`build-profile.json5` 里也没有 `signingConfigs`，说明签名尚未配到本工程 | 已定 |
 | 33 | 守卫失败时区分「内核拒绝」与「回读不一致」：拒绝时显示内核自己的原因（含 `errors.idServer` / `relayServer` / `apiServer`），不一致时指出具体字段（`firstServerMismatch`）；回读路径不依赖 `ok` | 上游 `RustDeskMainBridge` 把设置响应的 `ok` 当可达性信号、失败时带逐字段 `errors`，回读只读 `response.config` 与 `message`；只报「回读与填写不一致」会让真机排查走偏 | 已定 |
+| 34 | 替身构建的暂存目录放在产品仓库之外（`..\work\emu-build\lingqiRemote`），副本里重建 `oh-package.json5` 与两个 `build-profile.json5`，只复制白名单文件 | 不改动产品工程的源码与构建产物；重建配置可保证副本里既没有内核依赖也没有签名配置，`libs/` 与 `.sign/` 都不复制；暂存目录带标记文件，非本脚本创建的目录拒绝删除；替身包只用于模拟器，不作为基线 | 已定 |
