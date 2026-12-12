@@ -16,8 +16,8 @@ import {
   checkServerKey,
   DEFAULT_ID_PORT,
   DEFAULT_RELAY_PORT,
-  serverIdentity,
-  serverMatchesSaved
+  firstServerMismatch,
+  serverIdentity
 } from '../util/ServerAddress';
 import type { ServerEndpoints } from '../util/ServerAddress';
 import { parseTarget } from '../util/TargetParser';
@@ -218,8 +218,15 @@ export class AppController {
       relayServer: normalized.relayServer,
       key: normalized.key
     };
-    if (!applied.ok || !this.kernelReports(expected)) {
-      return '内核没有采用该服务器（回读与填写不一致），配置未保存；请核对地址、端口与公钥';
+    if (!applied.ok) {
+      return '内核没有接受该服务器配置' + this.kernelDetail(applied.message) + '配置未保存，请核对地址、端口与公钥';
+    }
+    const mismatch = this.kernelMismatch(expected);
+    if (mismatch.length > 0) {
+      if (mismatch === 'public') {
+        return '内核报告正在使用公共服务器，配置未保存；请在设置中填写自建服务器后重试';
+      }
+      return '内核回读的' + this.fieldLabel(mismatch) + '与填写不一致，配置未保存；请核对地址、端口与公钥';
     }
     if (!this.store.saveServer(normalized)) {
       return '保存失败：本地存储不可用，上一次有效配置已保留';
@@ -264,8 +271,15 @@ export class AppController {
         relayServer: this.server.relayServer,
         key: this.server.key
       };
-      if (!applied.ok || !this.kernelReports(expected)) {
-        return '内核没有采用已保存的服务器（回读与保存不一致），已阻止按 ID 连接；请重新保存设置并核对地址、端口与公钥';
+      if (!applied.ok) {
+        return '内核没有接受已保存的服务器配置' + this.kernelDetail(applied.message) + '已阻止按 ID 连接，请重新保存设置并核对地址、端口与公钥';
+      }
+      const mismatch = this.kernelMismatch(expected);
+      if (mismatch.length > 0) {
+        if (mismatch === 'public') {
+          return '内核报告正在使用公共服务器，已阻止按 ID 连接；请在设置中填写自建服务器';
+        }
+        return '内核回读的' + this.fieldLabel(mismatch) + '与已保存的不一致，已阻止按 ID 连接；请重新保存设置并核对地址、端口与公钥';
       }
     }
     const options: SessionStartOptions = {
@@ -512,18 +526,47 @@ export class AppController {
   /**
    * Fails closed. The kernel's own usingPublicServer flag is not trusted: the upstream client
    * hard-codes it to false, so the read-back server has to equal what the owner saved.
+   * Returns '' when the read-back matches, 'public' when the kernel reports a public server,
+   * or the name of the first field that differs.
    */
-  private kernelReports(expected: ServerEndpoints): boolean {
+  private kernelMismatch(expected: ServerEndpoints): string {
     const native = this.adapter.readServerConfig();
     if (native.usingPublicServer) {
-      return false;
+      return 'public';
     }
     const reported: ServerEndpoints = {
       idServer: native.idServer,
       relayServer: native.relayServer,
       key: native.key
     };
-    return serverMatchesSaved(reported, expected);
+    return firstServerMismatch(reported, expected);
+  }
+
+  private kernelReports(expected: ServerEndpoints): boolean {
+    return this.kernelMismatch(expected).length === 0;
+  }
+
+  private fieldLabel(field: string): string {
+    if (field === 'idServer') {
+      return 'ID 服务器';
+    }
+    if (field === 'relayServer') {
+      return '中继服务器';
+    }
+    if (field === 'key') {
+      return '服务器公钥';
+    }
+    return '服务器';
+  }
+
+  /** The kernel's own reason, shortened so one bad field cannot flood the settings page. */
+  private kernelDetail(message: string): string {
+    const detail = message.trim();
+    if (detail.length === 0) {
+      return '（内核未说明原因）。';
+    }
+    const short = detail.length > 120 ? detail.substring(0, 120) + '…' : detail;
+    return '：' + short + '。';
   }
 
   private refreshWarning(): void {

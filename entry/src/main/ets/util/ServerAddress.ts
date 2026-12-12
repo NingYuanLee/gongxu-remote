@@ -146,21 +146,32 @@ export interface ServerEndpoints {
 }
 
 /**
- * Fails closed: true only when the kernel reports back the same ID server, relay server and key
- * that the owner saved. An empty or unparsable read-back counts as a mismatch.
+ * Which saved field the kernel's read-back disagrees with: 'idServer', 'relayServer' or 'key'.
+ * An empty string means everything matches. An empty or unparsable read-back counts as a mismatch.
  */
-export function serverMatchesSaved(reported: ServerEndpoints, saved: ServerEndpoints): boolean {
+export function firstServerMismatch(reported: ServerEndpoints, saved: ServerEndpoints): string {
   const reportedId = endpointIdentity(reported.idServer, DEFAULT_ID_PORT);
   const savedId = endpointIdentity(saved.idServer, DEFAULT_ID_PORT);
   if (reportedId.length === 0 || reportedId !== savedId) {
-    return false;
+    return 'idServer';
   }
   const reportedRelay = endpointIdentity(reported.relayServer, DEFAULT_RELAY_PORT);
   const savedRelay = endpointIdentity(saved.relayServer, DEFAULT_RELAY_PORT);
   if (reportedRelay.length === 0 || reportedRelay !== savedRelay) {
-    return false;
+    return 'relayServer';
   }
   const reportedKey = keyIdentity(reported.key);
   const savedKey = keyIdentity(saved.key);
-  return reportedKey.length > 0 && reportedKey === savedKey;
+  if (reportedKey.length === 0 || reportedKey !== savedKey) {
+    return 'key';
+  }
+  return '';
+}
+
+/**
+ * Fails closed: true only when the kernel reports back the same ID server, relay server and key
+ * that the owner saved. An empty or unparsable read-back counts as a mismatch.
+ */
+export function serverMatchesSaved(reported: ServerEndpoints, saved: ServerEndpoints): boolean {
+  return firstServerMismatch(reported, saved).length === 0;
 }

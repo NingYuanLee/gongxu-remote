@@ -7,6 +7,7 @@ import {
   checkServerAddress,
   checkServerKey,
   endpointIdentity,
+  firstServerMismatch,
   keyIdentity,
   serverIdentity,
   serverMatchesSaved
@@ -95,4 +96,14 @@ test('the kernel read-back must equal the saved server, and fails closed', () =>
   assert.equal(serverMatchesSaved(
     { idServer: '203.0.113.5:21116', relayServer: '203.0.113.5:21117', key: 'A'.repeat(44) }, saved), false);
   assert.equal(serverMatchesSaved({ idServer: '', relayServer: '', key: '' }, saved), false);
+});
+
+test('the mismatch report names the first field that differs', () => {
+  const saved = { idServer: '203.0.113.5:21116', relayServer: '203.0.113.5:21117', key: 'K'.repeat(44) };
+  assert.equal(firstServerMismatch({ ...saved }, saved), '');
+  assert.equal(firstServerMismatch({ ...saved, idServer: '198.51.100.9:21116' }, saved), 'idServer');
+  assert.equal(firstServerMismatch({ ...saved, idServer: '' }, saved), 'idServer');
+  assert.equal(firstServerMismatch({ ...saved, relayServer: '203.0.113.5:21118' }, saved), 'relayServer');
+  assert.equal(firstServerMismatch({ ...saved, key: 'A'.repeat(44) }, saved), 'key');
+  assert.equal(firstServerMismatch({ ...saved, key: '' }, saved), 'key');
 });

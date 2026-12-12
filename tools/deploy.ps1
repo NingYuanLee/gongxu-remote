@@ -76,7 +76,7 @@ if ($DryRun) {
     Write-Host '  3. 装机：hdc install -r <hap>'
     Write-Host ('  4. 启动：hdc shell aa start -a ' + $ability + ' -b ' + $bundle)
     Write-Host ('  5. 日志：hdc shell hilog 抓 ' + $LogSeconds + ' 秒 → tests\out\device\hilog-all.txt 与 hilog-app.txt')
-    Write-Host '  6. 截图：hdc shell snapshot_display → tests\out\device\screen.png'
+    Write-Host '  6. 截图：hdc shell snapshot_display（失败时改用 screenshot）→ tests\out\device\screen.jpeg'
     exit 0
 }
 
@@ -146,7 +146,15 @@ $summary.Add('启动：' + $(if ($startOk) { '成功' } else { '失败' }))
 Write-Step '抓日志'
 $pidResult = Invoke-Hdc -Arguments @('shell', 'pidof', $bundle) -AllowFail
 $appPid = (($pidResult.Text -split '\s+') | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1)
-if ($appPid) { Write-Host ('应用进程存在') } else { Write-Host '未取到应用进程号：日志将只按关键字过滤' }
+if (-not $appPid) {
+    $psResult = Invoke-Hdc -Arguments @('shell', 'ps', '-ef') -AllowFail
+    $psLine = @($psResult.Text -split "`r?`n" | Where-Object { $_ -match [regex]::Escape($bundle) } | Select-Object -First 1)
+    if ($psLine.Count -gt 0) {
+        $fields = @($psLine[0] -split '\s+' | Where-Object { $_.Length -gt 0 })
+        if ($fields.Count -ge 2 -and $fields[1] -match '^\d+$') { $appPid = $fields[1] }
+    }
+}
+if ($appPid) { Write-Host '应用进程存在' } else { Write-Host '未取到应用进程号：日志将只按关键字过滤' }
 $logAll = Join-Path $evidence 'hilog-all.txt'
 $logErr = Join-Path $evidence 'hilog-stderr.txt'
 $hdcArgs = @()
@@ -165,10 +173,15 @@ Write-Host ('日志：全部 ' + $lines.Count + ' 行，应用相关 ' + $filter
 $summary.Add('日志：全部 ' + $lines.Count + ' 行，应用相关 ' + $filtered.Count + ' 行')
 
 Write-Step '截图'
-$remoteShot = '/data/local/tmp/lingqi_shot.png'
-$localShot = Join-Path $evidence 'screen.png'
+$remoteShot = '/data/local/tmp/lingqi_shot.jpeg'
+$localShot = Join-Path $evidence 'screen.jpeg'
+if (Test-Path -LiteralPath $localShot) { Remove-Item -LiteralPath $localShot -Force }
 Invoke-Hdc -Arguments @('shell', 'snapshot_display', '-f', $remoteShot) -AllowFail | Out-Null
 Invoke-Hdc -Arguments @('file', 'recv', $remoteShot, $localShot) -AllowFail | Out-Null
+if (-not (Test-Path -LiteralPath $localShot)) {
+    Invoke-Hdc -Arguments @('shell', 'screenshot', $remoteShot) -AllowFail | Out-Null
+    Invoke-Hdc -Arguments @('file', 'recv', $remoteShot, $localShot) -AllowFail | Out-Null
+}
 Invoke-Hdc -Arguments @('shell', 'rm', $remoteShot) -AllowFail | Out-Null
 if (Test-Path -LiteralPath $localShot) {
     Write-Host '截图：已保存'

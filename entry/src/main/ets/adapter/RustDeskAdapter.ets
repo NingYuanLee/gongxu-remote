@@ -134,9 +134,13 @@ export class RustDeskAdapter implements InputSink {
     const result = new ServerConfigResult();
     try {
       const response = JSON.parse(runtimeSetServerConfig(JSON.stringify(payload))) as ServerConfigEnvelope;
-      result.ok = response !== null && response !== undefined && response.ok === true;
-      result.message = response?.message ?? '';
-      if (response?.config !== undefined) {
+      if (response === null || response === undefined) {
+        result.message = '内核返回格式异常';
+        return result;
+      }
+      result.ok = response.ok === true;
+      result.message = this.serverMessage(response);
+      if (response.config !== undefined) {
         this.fillServerResult(result, response.config);
       }
     } catch (error) {
@@ -330,6 +334,31 @@ export class RustDeskAdapter implements InputSink {
     result.apiServer = source.apiServer ?? '';
     result.key = source.key ?? '';
     result.usingPublicServer = source.usingPublicServer === true;
+  }
+
+  /** The kernel's own reason, including the per-field errors it reports when it refuses a config. */
+  private serverMessage(response: ServerConfigEnvelope): string {
+    const parts: string[] = [];
+    const message = (response.message ?? '').trim();
+    if (message.length > 0) {
+      parts.push(message);
+    }
+    const errors = response.errors;
+    if (errors !== undefined && errors !== null) {
+      const idError = (errors.idServer ?? '').trim();
+      if (idError.length > 0) {
+        parts.push('ID 服务器：' + idError);
+      }
+      const relayError = (errors.relayServer ?? '').trim();
+      if (relayError.length > 0) {
+        parts.push('中继服务器：' + relayError);
+      }
+      const apiError = (errors.apiServer ?? '').trim();
+      if (apiError.length > 0) {
+        parts.push('API 服务器：' + apiError);
+      }
+    }
+    return parts.join('；');
   }
 
   private parse(call: () => string): ActionResponse {

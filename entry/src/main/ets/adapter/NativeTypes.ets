@@ -52,10 +52,18 @@ export interface SessionStartOptions {
   passwordEphemeral?: boolean;
 }
 
+/** Per-field reasons the kernel reports when it refuses a server configuration. */
+export interface ServerFieldErrors {
+  idServer?: string;
+  relayServer?: string;
+  apiServer?: string;
+}
+
 /** Server configuration as the kernel reports it; also used for the response envelope. */
 export interface ServerConfigEnvelope {
   ok?: boolean;
   message?: string;
+  errors?: ServerFieldErrors;
   config?: ServerConfigEnvelope;
   mode?: string;
   idServer?: string;

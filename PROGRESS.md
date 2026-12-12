@@ -35,13 +35,13 @@
 
 `hvigorw assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug` → **BUILD SUCCESSFUL**（33 个任务）。
 
-产物：`entry\build\default\outputs\default\entry-default-unsigned.hap`（**未签名，不能装机**）。一键脚本：`tools\build_hap.ps1`。
+产物：`entry\build\default\outputs\default\entry-default-unsigned.hap`（**未签名，不能装机**，15852771 字节）。一键脚本：`tools\build_hap.ps1`。
 
 | 成员 | 说明 |
 |---|---|
 | `libs/arm64-v8a/librustdesk_native_har.so` | 14,042,184 字节（HAR 内 17,372,504 字节，strip 后） |
 | `libs/arm64-v8a/libc++_shared.so` | 1,262,504 字节 |
-| `ets/modules.abc` | 355,852 字节 |
+| `ets/modules.abc` | 364716 字节 |
 | `module.json` | `minAPIVersion` 与 `targetAPIVersion` 均为 `260000026`（按 major·10⁷ + minor·10⁵ + patch·10³ + API 编码即 26.0.0；手机端解码未实测）；`bundleName com.lingqi.lingqiremote`；`debug true`；权限仅 `ohos.permission.INTERNET` |
 
 首批 ArkTS 编译错误 11 条，已全部修复，修复方式见 `DECISIONS.md` 20–24。
@@ -57,7 +57,7 @@
 | 适配层、状态机、界面 | 已编译 | `adapter/`、`model/`、`view/`、`pages/` 共 9 个文件 |
 | 首批 ArkTS 编译错误 | 已修复 | 11 条，见 `DECISIONS.md` |
 | 调试 HAP 构建 | 已通过 | BUILD SUCCESSFUL，成员见上表 |
-| 逻辑单测 | 已通过 | 60 项全绿（修复后复跑） |
+| 逻辑单测 | 已通过 | 61 项全绿（新增守卫字段诊断用例后复跑） |
 | 源码静态自检 | 已通过 | `python tools/check_sources.py`，23/23（修复后复跑） |
 | HAR 导入核对 | 已完成 | 适配层 18 个导入名与签名逐项对照 `package/libs/index.d.ts`，全部匹配 |
 | 内核接口契约核对 | 已完成 | 与参考副本的上游调用点逐项比对：会话 ID 解析、连接选项、登录载荷、鼠标与按键载荷、服务器配置字段全部一致；查出 `usingPublicServer` 不能作为守卫依据 |
@@ -66,20 +66,21 @@
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 构建脚本 | 已新增 | `tools/build_hap.ps1`：构建、列出 HAP、有签名时用 `hap-sign-tool verify-app` 校验 |
 | 部署脚本 | 已新增 | `tools/deploy.ps1`：签名后一键构建、验签、装机、启动、抓日志、截图，证据写入 `tests/out/device/`（已忽略）；`-DryRun` 已在 Windows PowerShell 5.1 下实测，装机与抓日志待真机验证 |
+| 服务器守卫诊断 | 已改进 | 失败时区分「内核拒绝」与「回读不一致」：拒绝时显示内核自己的原因（含逐字段 `errors`），不一致时指出具体字段；新增 `firstServerMismatch` 与单测 |
 | 独立 Git 仓库 | 已完成 | 提交记录见 `git log` |
 
 ## 测试证据
 
 ⟦FENCE⟧text
 node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
-tests 60 / pass 60 / fail 0
+tests 61 / pass 61 / fail 0
 
 python tools/check_sources.py
 23/23 files passed
 
 hvigorw assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug
-BUILD SUCCESSFUL in 3 s 170 ms
-33 tasks in total: 18 executed, 15 up-to-date
+BUILD SUCCESSFUL in 2 s 514 ms
+33 tasks in total: 17 executed, 16 up-to-date
 ⟦FENCE⟧
 
 单测覆盖：第 7 节 01–05 与 07 的逻辑事件序列（模拟发送器）、视口换算与缩放边界、目标解析、服务器地址与公钥校验、其余六键的列顺序与修饰语义、阶段开关（控制页只接四键）。**单测只证明事件顺序与换算正确，不等于真机通过。**
