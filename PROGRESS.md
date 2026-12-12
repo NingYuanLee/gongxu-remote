@@ -18,8 +18,10 @@
 | 独立工程骨架 | 已编码 | AppScope、entry、hvigor、oh-package、`libs/` HAR 与许可 |
 | 交互引擎与校验模块 | 已编码 | `engine/`、`util/` 共 7 个文件 |
 | 适配层、状态机、界面 | 已编码 | `adapter/`、`model/`、`view/`、`pages/` 共 9 个文件 |
-| 逻辑单测 | 已通过 | 41 项全绿，命令见 `README.md` |
-| 源码静态自检 | 已通过 | `python tools/check_sources.py`，22/22 |
+| 逻辑单测 | 已通过 | 55 项全绿，命令见 `README.md` |
+| 源码静态自检 | 已通过 | `python tools/check_sources.py`，23/23 |
+| HAR 导入核对 | 已完成 | 适配层 18 个导入名与签名逐项对照 `package/libs/index.d.ts`，全部匹配 |
+| 六键逻辑单测 | 已通过 | Esc、Tab、Alt、退格、空格、Win 的列顺序、修饰语义与阶段开关，14 项 |
 | ArkTS 禁用语法扫描 | 已通过 | `any`、`var`、`for…in`、`apply/call/bind`、`delete`、动态下标赋值均无命中 |
 | 工程文档 | 已完成 | `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`TODO.md`、`NOTICE.md` |
 | 独立 Git 仓库 | 已完成 | 首个提交包含全部源码、HAR 与文档 |
@@ -27,14 +29,14 @@
 ## 测试证据
 
 ```text
-node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts
-tests 41 / pass 41 / fail 0
+node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
+tests 55 / pass 55 / fail 0
 
 python tools/check_sources.py
-22/22 files passed
+23/23 files passed
 ```
 
-单测覆盖：第 7 节 01–05 与 07 的逻辑事件序列（模拟发送器）、视口换算与缩放边界、目标解析、服务器地址与公钥校验。**单测只证明事件顺序与换算正确，不等于真机通过。**
+单测覆盖：第 7 节 01–05 与 07 的逻辑事件序列（模拟发送器）、视口换算与缩放边界、目标解析、服务器地址与公钥校验、其余六键的列顺序与修饰语义、阶段开关（控制页只接四键）。**单测只证明事件顺序与换算正确，不等于真机通过。**
 
 ## 验收状态
 
@@ -60,7 +62,7 @@ python tools/check_sources.py
 | M4 | 待验证 | 取消、错误密码、主动与意外断开已编码 |
 | M5 | 待验证 | 重命名、移除、服务器身份校验已编码 |
 | 01–05 | 逻辑单测覆盖，真机待验证 | 四键已接入控制页 |
-| 06 | 部分编码 | 当前只渲染 Shift、Ctrl、回车、右键四个键，其余六键待补 |
+| 06 | 部分编码 | 控制页只渲染 Shift、Ctrl、回车、右键四个键；其余六键的引擎逻辑与单测已就绪，待 01–05 通过后接入 |
 | 07 | 逻辑单测覆盖，真机待验证 | 释放路径与只读拦截已编码 |
 | 08 | 部分编码 | 手动输入法入口与拦截已编码，中文组字行为未验证 |
 | 09 | 待验证 | 需真机与两种网络 |

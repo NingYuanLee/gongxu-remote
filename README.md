@@ -25,7 +25,7 @@
 
 ```powershell
 # 逻辑单测：交互引擎、视口、目标解析、服务器校验
-node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts
+node --import ./tests/register.mjs --test tests/engine.test.ts tests/viewport.test.ts tests/target.test.ts tests/server.test.ts tests/sidekeys.test.ts
 
 # 源码静态自检：编码、括号配平、空白
 python tools/check_sources.py

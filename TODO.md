@@ -26,3 +26,12 @@
 | 原生帧居中假设 | 缩放后坐标偏移 | B3 与 05 用四角点击核对 |
 | IME 组字语义 | 中文输入重复或丢字 | 08 实测；不行则改为上屏后发送 |
 | 指纹确认接口未知 | 首次直连可能卡在确认 | 查上游与内核行为，必要时补桥接 |
+
+## 可选增强（HAR 已导出，待评估）
+
+| 接口 | 用途 |
+|---|---|
+| `runtimeTestServerConfig` | 保存设置前预检服务器，不必先写入内核 |
+| `runtimeGetFingerprint` | B2 核对内核实际采用的服务器公钥指纹 |
+| `sessionReconnect` | 意外断开后在原会话上重连，替代重新建会话 |
+| `inputInterceptorStart` / `inputInterceptorPollEvents` / `inputInterceptorStop` | D 阶段评估自动弹键盘时查看语义 |
