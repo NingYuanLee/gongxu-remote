@@ -8,6 +8,7 @@
 - 参考副本：`..\work\ToRustDesk-reference\`，固定提交 `cb6d561235303752e56c2b96b46da39eca6735e4`，只读
 - 候选内核：`libs\rustdesk-ohrs.har`，SHA-256 `0A9239…59FAE`，来源与许可见 `NOTICE.md`
 - 技术路线：方案二（复用内核、自研上层），**尚未确认为基线**，需 B1–B5 全部通过
+- 目标手机：华为 Pura 80 Pro，HarmonyOS 7（API 26.0.0）；开发者选项、USB 调试与本机授权已由机主完成
 
 ## 本阶段已完成
 
@@ -70,16 +71,15 @@ python tools/check_sources.py
 ## 阻塞
 
 - 缺 DevEco Studio、HarmonyOS SDK、`hdc`、`ohpm`、`hvigorw`、`java`：无法构建 HAP、无法安装到手机。
-- 缺调试签名与手机授权。
-- 手机实际 API 等级未知。
+- 缺调试签名，需在 DevEco Studio 登录后配置。
 
 ## 需要机主操作
 
-1. 从[华为官方开发工具页](https://developer.huawei.com/consumer/cn/deveco-studio/)下载安装 DevEco Studio 与配套 SDK，首次启动登录华为开发者账号。
-2. 手机开启开发者选项与 USB 调试，连接本机并授权。
-3. Project Structure → Signing Configs 勾选自动调试签名。
-4. 确认 Pura 80 Pro 的 HarmonyOS 版本与 API 等级。
-5. 装机后在手机「设置」页填写自建 ID 服务器、中继服务器与公钥。
+1. 从[华为官方开发工具页](https://developer.huawei.com/consumer/cn/deveco-studio/)下载安装 DevEco Studio 26.0.0 Release，自带 HarmonyOS SDK 26.0.0；首次启动登录华为开发者账号。
+2. Project Structure → Signing Configs 勾选自动调试签名。
+3. 装机后在手机「设置」页填写自建 ID 服务器、中继服务器与公钥。
+
+已完成：手机开发者选项、USB 调试与本机授权（机主 2026-12-12 确认）。
 
 ## 下一步
 

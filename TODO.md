@@ -2,15 +2,15 @@
 
 ## 需要机主操作（阻塞 B 阶段）
 
-1. 从[华为官方开发工具页](https://developer.huawei.com/consumer/cn/deveco-studio/)下载并安装 DevEco Studio，安装时勾选配套 SDK。首次启动登录华为开发者账号。
-2. 手机开启开发者选项与 USB 调试，用数据线连接本机并在手机上授权。
-3. 在 DevEco Studio 的 Project Structure → Signing Configs 勾选自动调试签名。
-4. 确认 Pura 80 Pro 的 HarmonyOS 版本与 API 等级（设置 → 关于手机），决定工程是否从 `6.0.0(20)` 改为 `6.1.0(23)`。
-5. 在手机「设置」页填写自建 ID 服务器、中继服务器与公钥。
+1. 从[华为官方开发工具页](https://developer.huawei.com/consumer/cn/deveco-studio/)下载并安装 DevEco Studio 26.0.0 Release，SDK 随 IDE 安装。首次启动登录华为开发者账号。
+2. 在 DevEco Studio 的 Project Structure → Signing Configs 勾选自动调试签名。
+3. 在手机「设置」页填写自建 ID 服务器、中继服务器与公钥。
+
+已完成：手机开发者选项、USB 调试与本机授权；手机系统为 HarmonyOS 7（API 26.0.0）。
 
 ## 开发侧（工具链到位后）
 
-1. 用 IDE 配套 `ohpm` 同步依赖，`hvigorw` 构建 debug HAP，定位首批编译错误。
+1. 按 IDE 实际版本对齐 `modelVersion` 与 SDK 版本；改 SDK 版本前先用 Tools → API Change Assistant 核对 20→26 的 API 变化并逐条处理。然后用 IDE 配套 `ohpm` 同步依赖、`hvigorw` 构建 debug HAP，定位首批编译错误。
 2. 跑通空白页与初始化，确认 HAR 加载无缺失符号。
 3. 逐项验证 B1–B5 并记录证据。
 4. 四键真机验收 01–05，通过后补齐其余六键。
