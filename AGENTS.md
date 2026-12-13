@@ -26,6 +26,9 @@ HarmonyOS 原生远程桌面主控端，中文名「灵栖远控」，工程名/
 | `entry/src/main/ets/view/` | ArkUI 组件 |
 | `tools/` | 构建、部署、自检脚本 |
 | `tools/emu/EmuKernel.ets` | 替身内核（只用于模拟器，实现适配层导入的 17 个函数） |
+| `tools/emu/emu-scenario.ps1` | 场景驱动：清空输入框 → 输入目标 ID → 连接 → 截图 + 导出布局树文本 |
+| `tools/emu/emu-tap.ps1` | 按布局树文本定位并点击控件；`-List` 列出界面文本与 bounds |
+| `tools/emu/win-emu.ps1` | 宿主机侧点击/按键，仅用于设备内注入无效的系统弹窗 |
 | `tests/` | Node 测试与设备/模拟器证据（`tests/out/` 已忽略） |
 
 ## 4. 常用命令（都在仓库根执行）

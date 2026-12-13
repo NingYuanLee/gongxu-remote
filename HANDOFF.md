@@ -15,10 +15,26 @@
 | 编号 | 任务 | 改动面 | 验收 |
 | --- | --- | --- | --- |
 | H1 | 只读状态下会话栏标题宽度塌成 0，看不到「… · 只读」；其余状态正常 | `entry/src/main/ets/view/ControlView.ets` 的 `sessionBar()` / `sessionLabel()` | 模拟器场景 0（目标 `000000`）下标题可见且带「· 只读」；其它场景标题不变 |
-| H2 | 替身内核场景补齐与自动化：把 `tests/out/emu/` 的手工步骤沉淀成可重跑脚本 | `tools/emu/`（可选新增 `tools/emu/run_matrix.ps1`） | 一条命令跑完 0–9 并产出布局树文本；失败即非零退出 |
+| H2 | 把 `tools/emu/` 里的三个脚本串成一条命令跑完场景 0–9（现有 `emu-scenario.ps1` 一次只跑一个目标） | `tools/emu/`（新增 `run_matrix.ps1` 即可） | 一条命令跑完并产出布局树文本；任一场景失败即非零退出 |
 | H3 | 补充引擎单测：只读门控、内容矩形裁剪、滑动夹取边界 | `tests/` | 新增用例全绿，且能在改坏实现时失败 |
 
 H1 是最小、最可验证的起点：先复现，再改，再用模拟器场景 0 验收。
+### 复现 H1 的最短路径（模拟器）
+
+前置：`hdc list targets` 里有 `127.0.0.1:5555`；应用已装；设置页已存过 ID 服务器/中继/公钥（重装应用会丢）。
+
+```powershell
+Set-Location D:\tools\lingqiRemote\lingqiRemote
+# 1) 连上并等远端收回键盘权限（场景 0）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\emu\emu-scenario.ps1 -Target 000000 -WaitSec 7 -Shot s0-readonly.jpeg
+# 2) 看会话栏标题是否还在布局树里
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\emu\emu-tap.ps1 -List -Contains -Text 'EMU'
+```
+
+现状：第 2 步查不到（标题宽度塌成 0）；换成 `-Target 100000` 就能查到 `EMU-WINDOWS · 中继`。
+对照点：`ControlView.ets` 的 `sessionBar()` 里标题 `layoutWeight(1)` + `maxLines(1)` + 省略号，紧邻的按钮是固定 padding 的 `Text`。
+
+设备内注入（`uitest uiInput`）对本应用的普通界面有效；只有系统输入法首次配置这类弹窗才需要 `tools\emu\win-emu.ps1`。
 
 ## 3. 必须等人或设备（AI 无法独立完成）
 
