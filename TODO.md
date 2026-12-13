@@ -53,3 +53,8 @@
 | `runtimeGetFingerprint` | B2 核对内核实际采用的服务器公钥指纹 |
 | `sessionReconnect` | 意外断开后在原会话上重连，替代重新建会话 |
 | `inputInterceptorStart` / `inputInterceptorPollEvents` / `inputInterceptorStop` | D 阶段评估自动弹键盘时查看语义 |
+## 模拟器验收（已完成，证据见 `PROGRESS.md`）
+
+- 替身包在 HarmonyOS 7.0.1 x86_64 模拟器（`127.0.0.1:5555`）上跑通连接页、设置持久化、场景 1–9 与 0、触控映射、侧键与会话页工具；本机未启用 `HypervisorPlatform` 也能运行。
+- 待真机复核一项：只读状态下会话栏标题宽度塌成 0，看不到「… · 只读」。
+- 模拟器不覆盖内核 B1–B5，也不替代签名与装机；真机主线仍等手机连上电脑。
