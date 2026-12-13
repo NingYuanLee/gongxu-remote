@@ -13,9 +13,15 @@
 ## 模拟器路线（不解决签名）
 
 1. 替身包已就绪：`tools\build_emu_hap.ps1` 产出 `..\work\emu-build\out\lingqiRemote-emu-unsigned.hap`（不链接内核、未签名）。
-2. 机主需在 DevEco Studio 接受 HarmonyOS SDK 协议、下载 x86_64 系统镜像、确认虚拟化可用（当前 WMI 报告固件虚拟化未启用、已有 hypervisor），并启动模拟器。
-3. 模拟器在线后用 `tools\deploy.ps1 -HapPath <替身包> -SkipVerify -EvidenceDir tests\out\emu` 装机并抓日志，按 `tools\emu\EmuKernel.ets` 顶部的场景表逐个验证界面与状态机。
-4. 替身包不验证内核 B1–B5，也不能装到真机。
+2. 前置条件（2026-12-13 02:2x 实测）：
+   - `HypervisorPlatform` 可选功能为**已禁用**（`Win32_OptionalFeature.InstallState=2`）——这是 Windows 上跑本地模拟器的前提，必须先启用并重启；当前会话不是管理员，UAC 需要机主。
+   - 系统 Windows 11 家庭版 10.0.26300；VBS/HVCI 正在运行（`SecurityServicesRunning=2,3,4,7`、`HypervisorPresent=True`），所以 `VirtualizationFirmwareEnabled=False` 属正常现象，不需要改 BIOS。
+   - C 盘可用 199 GB；镜像目录 `C:\Users\liyun\AppData\Local\Huawei\Sdk` 尚不存在；`.emu_config` 里 `HarmonyOS_SDK_Agreement:disagree`。
+   - 模拟器组件 `Emulator.exe` 版本 26.0.1.200（`supportVersion 7.0-hos-single-6`），无命令行入口，镜像下载只能走 Device Manager 界面。
+3. 启用 WHPX（二选一，需管理员，改完必须重启）：`Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All` 或 `bcdedit /set hypervisorlaunchtype auto`。
+4. 重启后：Device Manager 右上角「用户协议」接受 HarmonyOS SDK 协议 → 点 Mate 90 Pro 行右侧下载按钮取镜像（数 GB）→ 启动模拟器。
+5. 模拟器在线后用 `tools\deploy.ps1 -HapPath <替身包> -SkipVerify -EvidenceDir tests\out\emu` 装机并抓日志，按 `tools\emu\EmuKernel.ets` 顶部的场景表逐个验证界面与状态机。
+6. 替身包不验证内核 B1–B5，也不能装到真机。
 
 ## 开发侧
 
