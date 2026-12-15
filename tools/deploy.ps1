@@ -135,8 +135,12 @@ if ($SkipVerify) {
 Write-Step '验签'
 $tmp = Join-Path $env:TEMP 'lingqiRemote-verify'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# hap-sign-tool writes informational lines to stderr; merge them as data, not as a terminating error.
+$verifyPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $verifyOut = & $java -jar $signTool verify-app -inFile $hap.FullName -outCertChain (Join-Path $tmp 'certChain.cer') -outProfile (Join-Path $tmp 'profile.p7b') 2>&1
 $verifyCode = $LASTEXITCODE
+$ErrorActionPreference = $verifyPreference
 $verifyText = ($verifyOut | Out-String)
 Set-Content -LiteralPath (Join-Path $evidence 'verify.txt') -Value $verifyText -Encoding UTF8
 if ($verifyCode -ne 0) {

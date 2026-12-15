@@ -4,6 +4,7 @@
  */
 import { common } from '@kit.AbilityKit';
 import { display } from '@kit.ArkUI';
+import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ActionResponse, NativeEvent, SessionStartOptions } from '../adapter/NativeTypes';
 import { RustDeskAdapter } from '../adapter/RustDeskAdapter';
@@ -40,6 +41,23 @@ const FALLBACK_REMOTE_HEIGHT = 1080;
 
 export type AppPhase = 'idle' | 'connecting' | 'authenticating' | 'connected' | 'failed';
 
+/** Link quality for the on-screen signal bars: 0 = abnormal, 4 = strong. */
+export interface SignalSample {
+  level: number;
+  label: string;
+  latencyMs: number;
+}
+
+interface RenderStatsRaw {
+  latency_ms?: number;
+  latency?: number;
+  delay?: number;
+}
+
+interface PeerActionStateRaw {
+  hasStoredPassword?: boolean;
+}
+
 export interface AppListener {
   onPhaseChanged: (phase: AppPhase, status: string, error: string) => void;
   onPasswordRequired: (message: string, retry: boolean) => void;
@@ -50,9 +68,36 @@ export interface AppListener {
   onServerChanged: (config: ServerConfigData) => void;
   onControlPermissionChanged: (allowed: boolean) => void;
   onNotice: (message: string) => void;
+  onCursorChanged?: () => void;
 }
 
 export type ViewportObserver = (zoom: number, panX: number, panY: number) => void;
+
+/** One kernel cursor bitmap together with its own size and hotspot. */
+class CursorBitmapEntry {
+  pixelMap: image.PixelMap;
+  width: number;
+  height: number;
+  hotX: number;
+  hotY: number;
+  inkWidth: number;
+  inkHeight: number;
+  inkPixels: number;
+  textShape: boolean;
+
+  constructor(pixelMap: image.PixelMap, width: number, height: number, hotX: number, hotY: number,
+    inkWidth: number, inkHeight: number, inkPixels: number, textShape: boolean) {
+    this.pixelMap = pixelMap;
+    this.width = width;
+    this.height = height;
+    this.hotX = hotX;
+    this.hotY = hotY;
+    this.inkWidth = inkWidth;
+    this.inkHeight = inkHeight;
+    this.inkPixels = inkPixels;
+    this.textShape = textShape;
+  }
+}
 
 /** The display the kernel reports as current: its index and its rectangle in the peer's desktop space. */
 class ChosenDisplay {
@@ -98,6 +143,20 @@ export class AppController {
   initError: string = '';
   /** Non-blocking warning shown on the connect tab (for example a kernel-side server notice). */
   warning: string = '';
+  /** Remote cursor bitmap (cached by kernel id) and its last reported position. */
+  cursorPixelMap: image.PixelMap | undefined = undefined;
+  cursorWidth: number = 0;
+  cursorHeight: number = 0;
+  cursorHotX: number = 0;
+  cursorHotY: number = 0;
+  cursorInkWidth: number = 0;
+  cursorInkHeight: number = 0;
+  cursorInkPixels: number = 0;
+  cursorTextShape: boolean = false;
+  remoteCursorKnown: boolean = false;
+  remoteCursorX: number = 0;
+  remoteCursorY: number = 0;
+  private readonly cursorCache: Map<string, CursorBitmapEntry> = new Map<string, CursorBitmapEntry>();
 
   private readonly store: LocalStore = new LocalStore();
   private listener: AppListener | undefined = undefined;
@@ -110,6 +169,7 @@ export class AppController {
   private inputWaitStartedAt: number = 0;
   private controlAllowed: boolean = true;
   private closing: boolean = false;
+  private privacyEnabled: boolean = false;
   private lastTarget: ParsedTarget | undefined = undefined;
   private lastMessage: string = '';
   private lastRenderRequestAt: number = 0;
@@ -322,15 +382,18 @@ export class AppController {
     this.setPhase('idle', '', '');
   }
 
-  /** The password is forwarded to the kernel and never stored or logged. */
-  submitPassword(password: string): string {
+  /**
+   * The password is forwarded to the kernel and never stored by this app. With remember the kernel
+   * keeps it in its own encrypted store, the same way the official client's "remember password" does.
+   */
+  submitPassword(password: string, remember: boolean): string {
     if (this.phase !== 'authenticating' && this.phase !== 'connecting') {
       return '当前没有等待验证的连接';
     }
     if (password.length === 0) {
       return '请输入密码';
     }
-    const response = this.adapter.login(password);
+    const response = this.adapter.login(password, remember);
     if (!response.ok) {
       return '密码提交失败：' + (response.message ?? '未知错误');
     }
@@ -359,7 +422,8 @@ export class AppController {
     return '';
   }
 
-  disconnect(): void {
+  /** lockRemote is false when the owner is only refreshing the session, not leaving the peer. */
+  disconnect(lockRemote: boolean = true): void {
     if (this.phase !== 'connected' && this.phase !== 'connecting' && this.phase !== 'authenticating') {
       return;
     }
@@ -368,13 +432,49 @@ export class AppController {
     this.stopPolling();
     // Release held keys while the session can still carry them.
     this.engine.releaseAll('leave');
-    this.adapter.closeSession();
+    if (wasConnected) {
+      // Lock the peer and restore its monitor while the session still exists, then close shortly after.
+      this.lockAndRestoreRemote(lockRemote);
+    }
+    const sessionId = this.adapter.detachSession();
+    if (wasConnected) {
+      setTimeout((): void => {
+        this.adapter.closeSessionById(sessionId);
+      }, 600);
+    } else {
+      this.adapter.closeSessionById(sessionId);
+    }
+    this.clearCursor();
     this.session = new SessionInfo();
     this.viewport.resetZoom();
     this.closing = false;
     this.setPhase('idle', '', '');
     if (this.listener !== undefined) {
       this.listener.onSessionEnded('已断开连接', false, wasConnected);
+    }
+  }
+
+  /** Blank the peer's monitor while controlling it; unsupported peers keep their screen on. */
+  private applyPrivacyMode(): void {
+    this.privacyEnabled = false;
+    const result = this.adapter.setPrivacyMode(true);
+    if (result.ok) {
+      this.privacyEnabled = true;
+      return;
+    }
+    this.notice('未能关闭被控端显示器：' + (result.message ?? '远端不支持'));
+  }
+
+  private lockAndRestoreRemote(lockRemote: boolean): void {
+    if (lockRemote) {
+      const locked = this.adapter.lockScreen();
+      if (!locked.ok) {
+        this.notice('未能锁定被控端：' + (locked.message ?? '远端不支持'));
+      }
+    }
+    if (this.privacyEnabled) {
+      this.adapter.setPrivacyMode(false);
+      this.privacyEnabled = false;
     }
   }
 
@@ -389,6 +489,7 @@ export class AppController {
     if (!bound.ok) {
       this.notice('画面绑定失败：' + (bound.message ?? ''));
     }
+    this.adapter.setShowRemoteCursor(true);
     this.requestRenderSize();
     this.adapter.refresh(this.session.display);
   }
@@ -412,10 +513,6 @@ export class AppController {
 
   onBackground(): void {
     this.engine.releaseAll('background');
-  }
-
-  releaseForHiddenKeys(): void {
-    this.engine.releaseAll('hidden');
   }
 
   /** Used by the soft keyboard for keys that have no text form. Touch id -1 is never a finger. */
@@ -481,12 +578,45 @@ export class AppController {
   removeDevice(id: string): void {
     const kept: DeviceRecord[] = [];
     for (let index = 0; index < this.devices.length; index++) {
-      if (this.devices[index].id !== id) {
-        kept.push(this.devices[index]);
+      const device = this.devices[index];
+      if (device.id === id) {
+        // The kernel keeps its own peer record and saved password; drop both with the card.
+        if (device.kind === 'id') {
+          this.adapter.forgetPeer(device.value);
+        }
+      } else {
+        kept.push(device);
       }
     }
     this.devices = kept;
     this.persistDevices();
+  }
+
+  /**
+   * Saved devices that are ready to connect with one tap: the kernel still holds their password
+   * and they belong to the current server. Network reachability is not exposed by the HAR.
+   */
+  readyDevices(): string[] {
+    const identity = serverIdentity(this.server.idServer, this.server.key);
+    const ready: string[] = [];
+    for (let index = 0; index < this.devices.length; index++) {
+      const device = this.devices[index];
+      if (device.kind !== 'id' || device.serverIdentity !== identity) {
+        continue;
+      }
+      const raw = this.adapter.getPeerActionState(device.value);
+      if (raw.length === 0) {
+        continue;
+      }
+      try {
+        const state = JSON.parse(raw) as PeerActionStateRaw;
+        if (state.hasStoredPassword === true) {
+          ready.push(device.id);
+        }
+      } catch (error) {
+      }
+    }
+    return ready;
   }
 
   /** True when a saved id was stored under a different server identity than the current one. */
@@ -624,6 +754,66 @@ export class AppController {
     }
   }
 
+  /** Estimated link quality. Kernel render stats win; recent event activity is the fallback. */
+  sampleSignal(): SignalSample {
+    const sample: SignalSample = { level: 0, label: '离线', latencyMs: -1 };
+    if (this.phase !== 'connected') {
+      return sample;
+    }
+    let latency = -1;
+    const raw = this.adapter.getRenderStats(this.session.display);
+    if (raw.length > 0) {
+      try {
+        const stats = JSON.parse(raw) as RenderStatsRaw;
+        if (typeof stats.latency_ms === 'number') {
+          latency = stats.latency_ms;
+        } else if (typeof stats.latency === 'number') {
+          latency = stats.latency;
+        } else if (typeof stats.delay === 'number') {
+          latency = stats.delay;
+        }
+      } catch (error) {
+        latency = -1;
+      }
+    }
+    if (latency >= 0) {
+      sample.latencyMs = latency;
+    }
+    if (latency >= 0) {
+      if (latency <= 80) {
+        sample.level = 4;
+        sample.label = '信号强';
+      } else if (latency <= 150) {
+        sample.level = 3;
+        sample.label = '信号中等';
+      } else if (latency <= 300) {
+        sample.level = 2;
+        sample.label = '信号弱';
+      } else {
+        sample.level = 1;
+        sample.label = '信号很弱';
+      }
+      return sample;
+    }
+    if (this.pollFailures > 0) {
+      sample.level = 1;
+      sample.label = '信号弱';
+      return sample;
+    }
+    const idle = Date.now() - this.lastActivityAt;
+    if (idle < 5000) {
+      sample.level = 4;
+      sample.label = '信号强';
+    } else if (idle < 15000) {
+      sample.level = 3;
+      sample.label = '信号中等';
+    } else {
+      sample.level = 2;
+      sample.label = '信号弱';
+    }
+    return sample;
+  }
+
   private requestRenderSize(): void {
     if (this.phase !== 'connected' || this.session.remoteWidth <= 0 || this.session.remoteHeight <= 0) {
       return;
@@ -734,7 +924,213 @@ export class AppController {
     }
     if (name === 'msgbox') {
       this.onMessageBox(event);
+      return;
     }
+    if (name === 'cursor_position') {
+      this.updateRemoteCursor(event);
+      return;
+    }
+    if (name === 'cursor_data') {
+      this.updateCursorBitmap(event);
+      return;
+    }
+    if (name === 'cursor_id') {
+      this.switchCursorBitmap(event);
+    }
+  }
+
+  private updateRemoteCursor(event: NativeEvent): void {
+    const x = Number(event.x ?? '');
+    const y = Number(event.y ?? '');
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return;
+    }
+    this.remoteCursorX = x;
+    this.remoteCursorY = y;
+    this.remoteCursorKnown = true;
+    hilog.info(DOMAIN, TAG, 'cursor pos x=%{public}d y=%{public}d', Math.round(x), Math.round(y));
+    this.notifyCursor();
+  }
+
+  private updateCursorBitmap(event: NativeEvent): void {
+    const id = event.id ?? '';
+    const width = Number(event.width ?? '0');
+    const height = Number(event.height ?? '0');
+    const raw = event.colors ?? '';
+    if (width <= 0 || height <= 0 || raw.length === 0) {
+      return;
+    }
+    let colors: number[] = [];
+    try {
+      colors = JSON.parse(raw) as number[];
+    } catch (error) {
+      return;
+    }
+    const expected = width * height * 4;
+    if (!Array.isArray(colors) || colors.length < expected) {
+      return;
+    }
+    const buffer = new ArrayBuffer(expected);
+    const rgba = new Uint8Array(buffer);
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    let inkPixels = 0;
+    let rowLeft: number[] = [];
+    let rowRight: number[] = [];
+    for (let y = 0; y < height; y++) {
+      rowLeft.push(width);
+      rowRight.push(-1);
+    }
+    for (let index = 0; index < expected; index++) {
+      const value = Number(colors[index]) & 0xFF;
+      rgba[index] = value;
+      if ((index & 3) === 3 && value > 0) {
+        inkPixels += 1;
+        const pixel = (index - 3) / 4;
+        const px = pixel % width;
+        const py = Math.trunc(pixel / width);
+        if (px < minX) {
+          minX = px;
+        }
+        if (px > maxX) {
+          maxX = px;
+        }
+        if (py < minY) {
+          minY = py;
+        }
+        if (py > maxY) {
+          maxY = py;
+        }
+      }
+    }
+    const inkWidth = maxX >= minX ? maxX - minX + 1 : 0;
+    const inkHeight = maxY >= minY ? maxY - minY + 1 : 0;
+    let widest = 0;
+    let middleWidest = 0;
+    let topWidest = 0;
+    let bottomWidest = 0;
+    const midStart = Math.trunc(minY + inkHeight * 0.3);
+    const midEnd = Math.trunc(minY + inkHeight * 0.7);
+    const topEnd = minY + inkHeight * 0.2;
+    const bottomStart = minY + inkHeight * 0.8;
+    for (let y = 0; y < height; y++) {
+      if (rowRight[y] < rowLeft[y]) {
+        continue;
+      }
+      const rowWidth = rowRight[y] - rowLeft[y] + 1;
+      if (rowWidth > widest) {
+        widest = rowWidth;
+      }
+      if (y >= midStart && y < midEnd && rowWidth > middleWidest) {
+        middleWidest = rowWidth;
+      }
+      if (y >= minY && y < topEnd && rowWidth > topWidest) {
+        topWidest = rowWidth;
+      }
+      if (y >= bottomStart && y < minY + inkHeight && rowWidth > bottomWidest) {
+        bottomWidest = rowWidth;
+      }
+    }
+    // I-beams are H-shaped: a thin stem in the middle and wide bars near top/bottom.
+    const textShape = widest > 0 && inkHeight >= 10
+      && middleWidest <= widest * 0.55
+      && (topWidest >= widest * 0.6 || bottomWidest >= widest * 0.6);
+    const options: image.InitializationOptions = {
+      editable: false,
+      pixelFormat: image.PixelMapFormat.RGBA_8888,
+      size: { width: width, height: height },
+      alphaType: image.AlphaType.UNPREMUL
+    };
+    image.createPixelMap(buffer, options)
+      .then((pixelMap: image.PixelMap): void => {
+        const entry = new CursorBitmapEntry(pixelMap, width, height, Number(event.hotx ?? '0'), Number(event.hoty ?? '0'),
+          inkWidth, inkHeight, inkPixels, textShape);
+        const previous = id.length > 0 ? this.cursorCache.get(id) : undefined;
+        if (id.length > 0) {
+          this.cursorCache.set(id, entry);
+        }
+        this.cursorPixelMap = pixelMap;
+        this.cursorWidth = entry.width;
+        this.cursorHeight = entry.height;
+        this.cursorHotX = entry.hotX;
+        this.cursorHotY = entry.hotY;
+        this.cursorInkWidth = entry.inkWidth;
+        this.cursorInkHeight = entry.inkHeight;
+        this.cursorInkPixels = entry.inkPixels;
+        this.cursorTextShape = entry.textShape;
+        hilog.info(DOMAIN, TAG, 'cursor data id=%{public}s size=%{public}dx%{public}d', id, width, height);
+        if (previous !== undefined && previous.pixelMap !== pixelMap) {
+          previous.pixelMap.release().catch((): void => {
+          });
+        }
+        this.notifyCursor();
+      })
+      .catch((): void => {
+      });
+  }
+
+  /** cursor_id only names a bitmap the kernel already sent; without the cache the shape sticks. */
+  private switchCursorBitmap(event: NativeEvent): void {
+    const id = event.id ?? '';
+    if (id.length === 0) {
+      return;
+    }
+    const cached = this.cursorCache.get(id);
+    hilog.info(DOMAIN, TAG, 'cursor id=%{public}s cached=%{public}s', id, cached === undefined ? 'false' : 'true');
+    if (cached === undefined) {
+      return;
+    }
+    this.cursorPixelMap = cached.pixelMap;
+    this.cursorWidth = cached.width;
+    this.cursorHeight = cached.height;
+    this.cursorHotX = cached.hotX;
+    this.cursorHotY = cached.hotY;
+    this.cursorInkWidth = cached.inkWidth;
+    this.cursorInkHeight = cached.inkHeight;
+    this.cursorInkPixels = cached.inkPixels;
+    this.cursorTextShape = cached.textShape;
+    this.notifyCursor();
+  }
+
+  private notifyCursor(): void {
+    if (this.listener !== undefined && this.listener.onCursorChanged !== undefined) {
+      this.listener.onCursorChanged();
+    }
+  }
+
+  /** Tall, narrow cursor bitmaps are I-beams, i.e. the remote pointer is over an editable field. */
+  isTextCursor(): boolean {
+    // The kernel draws every shape on a square canvas, so classify by ink structure instead of size.
+    // An I-beam is H-shaped; a very thin ink box is accepted as a fallback.
+    if (this.cursorTextShape) {
+      return true;
+    }
+    if (this.cursorInkWidth <= 0 || this.cursorInkHeight < 12) {
+      return false;
+    }
+    const fill = this.cursorInkPixels / (this.cursorInkWidth * this.cursorInkHeight);
+    // Very narrow and sparse ink is also an I-beam even if the H bars are too faint to strip out.
+    return this.cursorInkWidth <= this.cursorInkHeight * 0.62 && fill <= 0.6;
+  }
+
+  private clearCursor(): void {
+    this.cursorPixelMap = undefined;
+    this.cursorCache.forEach((entry: CursorBitmapEntry): void => {
+      entry.pixelMap.release().catch((): void => {
+      });
+    });
+    this.cursorCache.clear();
+    this.cursorWidth = 0;
+    this.cursorHeight = 0;
+    this.cursorHotX = 0;
+    this.cursorHotY = 0;
+    this.cursorInkWidth = 0;
+    this.cursorInkHeight = 0;
+    this.cursorInkPixels = 0;
+    this.cursorTextShape = false;
+    this.remoteCursorKnown = false;
   }
 
   private onPeerInfo(event: NativeEvent): void {
@@ -765,6 +1161,7 @@ export class AppController {
     this.setControlAllowed(this.adapter.inputAllowed);
     this.lastMessage = '';
     this.setPhase('connected', '已连接', '');
+    this.applyPrivacyMode();
     if (this.listener !== undefined) {
       this.listener.onSessionReady(info);
     }
@@ -816,6 +1213,11 @@ export class AppController {
       this.lastMessage = message;
     }
     if (this.phase === 'connected') {
+      if (title.trim() === 'Connection Error') {
+        // The kernel lost the transport mid-session; end it as unexpected so the page can reconnect.
+        this.endSession(message.length > 0 ? message : '连接异常', true);
+        return;
+      }
       // Informational during a session (waiting for the first frame, relay hints).
       if (message.length > 0) {
         this.notice(message);
@@ -847,7 +1249,12 @@ export class AppController {
     const wasConnected = this.phase === 'connected';
     this.stopPolling();
     this.engine.releaseAll('disconnect');
+    if (this.privacyEnabled) {
+      this.adapter.setPrivacyMode(false);
+      this.privacyEnabled = false;
+    }
     this.adapter.closeSession();
+    this.clearCursor();
     this.session = new SessionInfo();
     this.viewport.resetZoom();
     this.closing = false;

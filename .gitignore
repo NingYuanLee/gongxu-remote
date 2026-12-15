@@ -17,6 +17,8 @@
 **/oh_modules
 *.log
 /tests/out
+/.cache
+/.codegenie
 
 # 签名材料：不进仓库（见 DECISIONS.md 25、32）
 *.p12

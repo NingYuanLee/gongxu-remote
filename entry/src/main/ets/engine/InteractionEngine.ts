@@ -15,7 +15,8 @@ import type {
   InputSink,
   LogicalInputEvent,
   Modifiers,
-  MouseButton
+  MouseButton,
+  PointerMode
 } from './InputTypes';
 import { sideKeySpec } from './SideKeys';
 import type { SideKeyId } from './SideKeys';
@@ -41,6 +42,16 @@ export interface EngineConfig {
   pinchThresholdPx?: number;
   twoFingerSlopPx?: number;
   wheelStepPx?: number;
+  /** Touch drag starts only after the finger has stayed this long; a quicker swipe just hovers. */
+  dragDelayMs?: number;
+  now?: () => number;
+}
+
+/** Where the local pointer marker should be drawn, in control-page pixels. */
+export interface CursorPoint {
+  x: number;
+  y: number;
+  known: boolean;
 }
 
 interface DesktopTouchState {
@@ -49,8 +60,10 @@ interface DesktopTouchState {
   startY: number;
   lastX: number;
   lastY: number;
+  startedAt: number;
   button: MouseButton;
   dragging: boolean;
+  moved: boolean;
   residue: boolean;
 }
 
@@ -79,6 +92,9 @@ export class InteractionEngine {
   private readonly pinchThresholdPx: number;
   private readonly twoFingerSlopPx: number;
   private readonly wheelStepPx: number;
+  private readonly dragDelayMs: number;
+  private readonly now: () => number;
+
 
   private readonly sideHolders: Map<number, SideKeyId> = new Map<number, SideKeyId>();
   private readonly modifierHolders: Map<SideKeyId, Set<number>> = new Map<SideKeyId, Set<number>>();
@@ -89,6 +105,11 @@ export class InteractionEngine {
   private wheelAccumY: number = 0;
   private lastPointerX: number = -1;
   private lastPointerY: number = -1;
+  /** Touchpad mode keeps its own pointer in remote pixels; it starts centred on the remote display. */
+  private pointerMode: PointerMode = 'relative';
+  private cursorX: number = 0;
+  private cursorY: number = 0;
+  private cursorKnown: boolean = false;
   lastReleaseReason: string = '';
 
   constructor(config: EngineConfig) {
@@ -99,6 +120,9 @@ export class InteractionEngine {
     this.pinchThresholdPx = config.pinchThresholdPx ?? 12;
     this.twoFingerSlopPx = config.twoFingerSlopPx ?? 14;
     this.wheelStepPx = config.wheelStepPx ?? 24;
+    this.dragDelayMs = config.dragDelayMs ?? 250;
+    this.now = config.now ?? ((): number => Date.now());
+
     if (config.onViewportChange) {
       this.onViewportChange = config.onViewportChange;
     }
@@ -113,11 +137,12 @@ export class InteractionEngine {
     this.sideHolders.set(touchId, keyId);
     const spec = sideKeySpec(keyId);
     if (spec.kind === 'modifier') {
-      const modifiers = this.modifiers();
       const wasHeld = this.isKeyHeld(keyId);
       this.addModifierHolder(keyId, touchId);
       if (!wasHeld) {
-        this.emitKey('keyDown', spec.remoteName, modifiers);
+        // The kernel keeps the modifier state from each key event, so this event must already
+        // carry the modifier it is pressing; otherwise a following click would drop Ctrl/Shift.
+        this.emitKey('keyDown', spec.remoteName, this.modifiers());
       }
     } else if (spec.kind === 'rightMode') {
       this.rightModeHolders.add(touchId);
@@ -142,7 +167,7 @@ export class InteractionEngine {
       const wasHeld = this.isKeyHeld(keyId);
       this.removeModifierHolder(keyId, touchId);
       if (wasHeld && !this.isKeyHeld(keyId)) {
-        this.emitKey('keyUp', spec.remoteName, modifiers);
+        this.emitKey('keyUp', spec.remoteName, this.modifiers());
       }
     } else if (spec.kind === 'rightMode') {
       this.rightModeHolders.delete(touchId);
@@ -162,7 +187,7 @@ export class InteractionEngine {
       const wasHeld = this.isKeyHeld(keyId);
       this.removeModifierHolder(keyId, touchId);
       if (wasHeld && !this.isKeyHeld(keyId)) {
-        this.emitKey('keyUp', spec.remoteName, modifiers);
+        this.emitKey('keyUp', spec.remoteName, this.modifiers());
       }
     } else if (spec.kind === 'rightMode') {
       this.rightModeHolders.delete(touchId);
@@ -180,6 +205,86 @@ export class InteractionEngine {
 
   // ---- desktop ---------------------------------------------------------------------
 
+  setPointerMode(mode: PointerMode): void {
+    this.pointerMode = mode;
+    this.cursorKnown = false;
+  }
+
+  getPointerMode(): PointerMode {
+    return this.pointerMode;
+  }
+
+  /** Local position for the pointer marker; the touchpad pointer is centred until it first moves. */
+  cursorPoint(): CursorPoint {
+    if (!this.viewport.ready || !this.cursorKnown) {
+      return { x: 0, y: 0, known: false };
+    }
+    const local = this.viewport.remoteToLocal(this.cursorX, this.cursorY);
+    return { x: local.x, y: local.y, known: true };
+  }
+
+  /** Pointer mode: the right-key button is a real right click at the pointer position. */
+  tapRightAtCursor(): void {
+    if (this.pointerMode === 'relative') {
+      this.clickAtCursor('right');
+    }
+  }
+
+  /** Win+D on the remote: hold Meta, press D, release Meta. */
+  showDesktop(): void {
+    // RustDesk legacy key names for letters are lowercase ('a'..'z'), not 'D'.
+    this.winChord('d');
+  }
+
+  /** Win+Tab on the remote: Task View / show all windows. */
+  showAllWindows(): void {
+    this.winChord('VK_TAB');
+  }
+
+  private winChord(keyName: string): void {
+    if (!this.canSend()) {
+      return;
+    }
+    const base = this.modifiers();
+    const withWin: Modifiers = { alt: base.alt, ctrl: base.ctrl, shift: base.shift, command: true };
+    this.sink.send({ type: 'keyDown', name: 'Meta', modifiers: withWin });
+    this.sink.send({ type: 'keyPress', name: keyName, modifiers: withWin });
+    this.sink.send({ type: 'keyUp', name: 'Meta', modifiers: base });
+  }
+
+  /** Hold-to-drag: the UI calls this when the finger has stayed on the picture long enough. */
+  beginDrag(touchId: number): boolean {
+    const state = this.desktopTouches.get(touchId);
+    if (!state || state.dragging || state.residue) {
+      return false;
+    }
+    if (Math.hypot(state.lastX - state.startX, state.lastY - state.startY) > this.tapSlopPx) {
+      return false;
+    }
+    if (this.pointerMode === 'relative') {
+      if (!this.viewport.ready || !this.canSend()) {
+        return false;
+      }
+      this.ensureCursor();
+      const modifiers = this.modifiers();
+      const x = Math.round(this.cursorX);
+      const y = Math.round(this.cursorY);
+      this.sendPointerMove(x, y, modifiers);
+      this.sink.send({ type: 'pointerDown', button: state.button, x: x, y: y, modifiers: modifiers });
+      state.dragging = true;
+      return true;
+    }
+    if (!this.emitPointer('pointerDown', state.button, state.startX, state.startY)) {
+      return false;
+    }
+    state.dragging = true;
+    return true;
+  }
+
+  dragDelay(): number {
+    return this.dragDelayMs;
+  }
+
   desktopDown(touch: DesktopTouch): void {
     if (this.sideHolders.has(touch.id) || this.desktopTouches.has(touch.id)) {
       return;
@@ -190,8 +295,10 @@ export class InteractionEngine {
       startY: touch.y,
       lastX: touch.x,
       lastY: touch.y,
+      startedAt: this.now(),
       button: this.isRightModeActive() ? 'right' : 'left',
       dragging: false,
+      moved: false,
       residue: false
     };
     this.desktopTouches.set(touch.id, state);
@@ -209,6 +316,8 @@ export class InteractionEngine {
     if (!state) {
       return;
     }
+    const previousX = state.lastX;
+    const previousY = state.lastY;
     state.lastX = touch.x;
     state.lastY = touch.y;
     if (this.twoFinger) {
@@ -220,9 +329,21 @@ export class InteractionEngine {
     if (state.residue) {
       return;
     }
+    if (this.pointerMode === 'relative') {
+      if (Math.hypot(touch.x - state.startX, touch.y - state.startY) >= this.tapSlopPx) {
+        state.moved = true;
+      }
+      this.moveCursorByLocal(touch.x - previousX, touch.y - previousY);
+      return;
+    }
     if (!state.dragging) {
       const moved = Math.hypot(touch.x - state.startX, touch.y - state.startY);
       if (moved < this.tapSlopPx) {
+        return;
+      }
+      if (this.now() - state.startedAt < this.dragDelayMs) {
+        // A quick swipe only hovers the pointer; a drag needs a deliberate press.
+        this.emitPointerMove(touch.x, touch.y);
         return;
       }
       if (!this.emitPointer('pointerDown', state.button, state.startX, state.startY)) {
@@ -246,12 +367,22 @@ export class InteractionEngine {
     if (state.residue) {
       return;
     }
-    if (state.dragging) {
-      this.emitPointer('pointerUp', state.button, touch.x, touch.y);
-    } else {
-      this.emitTap(state.button, touch.x, touch.y);
+      if (this.pointerMode === 'relative') {
+        if (state.dragging) {
+          this.releaseCursorButton(state.button);
+          return;
+        }
+        if (!state.moved) {
+          this.clickAtCursor(state.button);
+        }
+        return;
+      }
+      if (state.dragging) {
+        this.emitPointer('pointerUp', state.button, touch.x, touch.y);
+      } else if (Math.hypot(touch.x - state.startX, touch.y - state.startY) < this.tapSlopPx) {
+        this.emitTap(state.button, touch.x, touch.y);
+      }
     }
-  }
 
   desktopCancel(touch: DesktopTouch): void {
     const state = this.desktopTouches.get(touch.id);
@@ -262,9 +393,17 @@ export class InteractionEngine {
     if (this.twoFinger && (this.twoFinger.idA === touch.id || this.twoFinger.idB === touch.id)) {
       this.endTwoFinger();
     }
-    if (state.dragging) {
+    if (state.dragging && this.pointerMode === 'absolute') {
       this.emitPointer('pointerUp', state.button, state.lastX, state.lastY);
     }
+  }
+
+  /** Wheel steps from the custom side sliders; positive dy scrolls up. */
+  wheel(dx: number, dy: number): void {
+    if ((dx === 0 && dy === 0) || !this.canSend()) {
+      return;
+    }
+    this.sink.send({ type: 'wheel', dx: dx, dy: dy, modifiers: this.modifiers() });
   }
 
   /** Text committed by the soft keyboard. Never held as key state, so nothing to release. */
@@ -288,6 +427,17 @@ export class InteractionEngine {
       const modifiers = this.modifiers();
       this.desktopTouches.forEach((state: DesktopTouchState) => {
         if (state.dragging) {
+          if (this.pointerMode === 'relative' && this.viewport.ready) {
+            this.ensureCursor();
+            this.sink.send({
+              type: 'pointerUp',
+              button: state.button,
+              x: Math.round(this.cursorX),
+              y: Math.round(this.cursorY),
+              modifiers: modifiers
+            });
+            return;
+          }
           const point = this.viewport.localToRemote(state.lastX, state.lastY);
           this.sink.send({
             type: 'pointerUp',
@@ -313,6 +463,7 @@ export class InteractionEngine {
     this.wheelAccumY = 0;
     this.lastPointerX = -1;
     this.lastPointerY = -1;
+    this.cursorKnown = false;
   }
 
   hasActiveTouches(): boolean {
@@ -329,6 +480,57 @@ export class InteractionEngine {
   }
 
   // ---- internals -------------------------------------------------------------------
+
+  private ensureCursor(): void {
+    if (this.cursorKnown || !this.viewport.ready) {
+      return;
+    }
+    this.cursorX = this.viewport.remoteX + this.viewport.remoteW / 2;
+    this.cursorY = this.viewport.remoteY + this.viewport.remoteH / 2;
+    this.cursorKnown = true;
+  }
+
+  private moveCursorByLocal(dx: number, dy: number): void {
+    if (!this.viewport.ready || !this.canSend()) {
+      return;
+    }
+    this.ensureCursor();
+    const scale = this.viewport.scale;
+    if (!(scale > 0)) {
+      return;
+    }
+    const minX = this.viewport.remoteX;
+    const maxX = this.viewport.remoteX + Math.max(this.viewport.remoteW - 1, 0);
+    const minY = this.viewport.remoteY;
+    const maxY = this.viewport.remoteY + Math.max(this.viewport.remoteH - 1, 0);
+    this.cursorX = Math.min(Math.max(this.cursorX + dx / scale, minX), maxX);
+    this.cursorY = Math.min(Math.max(this.cursorY + dy / scale, minY), maxY);
+    this.sendPointerMove(Math.round(this.cursorX), Math.round(this.cursorY), this.modifiers());
+  }
+
+  private clickAtCursor(button: MouseButton): void {
+    if (!this.viewport.ready || !this.canSend()) {
+      return;
+    }
+    this.ensureCursor();
+    const modifiers = this.modifiers();
+    const x = Math.round(this.cursorX);
+    const y = Math.round(this.cursorY);
+    this.sendPointerMove(x, y, modifiers);
+    this.sink.send({ type: 'pointerDown', button: button, x: x, y: y, modifiers: modifiers });
+    this.sink.send({ type: 'pointerUp', button: button, x: x, y: y, modifiers: modifiers });
+  }
+
+  private releaseCursorButton(button: MouseButton): void {
+    if (!this.viewport.ready || !this.canSend()) {
+      return;
+    }
+    this.ensureCursor();
+    const modifiers = this.modifiers();
+    const x = Math.round(this.cursorX);
+    const y = Math.round(this.cursorY);
+    this.sink.send({ type: 'pointerUp', button: button, x: x, y: y, modifiers: modifiers });
+  }
 
   private addModifierHolder(keyId: SideKeyId, touchId: number): void {
     const holders = this.modifierHolders.get(keyId);

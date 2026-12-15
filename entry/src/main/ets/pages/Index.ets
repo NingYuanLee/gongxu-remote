@@ -1,3 +1,5 @@
+import { common } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
 import { AppController, AppListener, AppPhase } from '../model/AppController';
 import { DeviceRecord, ServerConfigData, SessionInfo } from '../model/Models';
 import { ControlView } from '../view/ControlView';
@@ -7,7 +9,7 @@ import { ManageView } from '../view/ManageView';
 @Entry
 @Component
 struct Index {
-  @State screen: string = 'manage';
+  @State @Watch('onScreenChanged') screen: string = 'manage';
   @State tab: string = 'connect';
   @State phase: string = 'idle';
   @State statusText: string = '';
@@ -16,6 +18,8 @@ struct Index {
   @State warningText: string = '';
   @State needsSettings: boolean = false;
   @State devices: DeviceRecord[] = [];
+  @State onlineIds: string[] = [];
+  private presenceTimer: number = -1;
   @State server: ServerConfigData = new ServerConfigData();
   @State session: SessionInfo = new SessionInfo();
   @State controlAllowed: boolean = true;
@@ -24,6 +28,7 @@ struct Index {
   @State passwordMessage: string = '';
   @State passwordError: string = '';
   @State passwordInput: string = '';
+  @State rememberPassword: boolean = false;
   @State twoFactorVisible: boolean = false;
   @State twoFactorMessage: string = '';
   @State twoFactorInput: string = '';
@@ -39,6 +44,14 @@ struct Index {
   @State banner: string = '';
   @State imeOpen: boolean = false;
   @State hideImeSeq: number = 0;
+  @State cursorSeq: number = 0;
+  @State reconnectActive: boolean = false;
+  @State reconnectAttempt: number = 0;
+  private reconnectTimer: number = -1;
+  private reconnectTarget: string = '';
+  private reconnectSaved: DeviceRecord | undefined = undefined;
+  private manualReconnectPending: boolean = false;
+  private userStopped: boolean = false;
   private controller: AppController = AppController.get();
   private lastConnectInput: string = '';
   private pendingSaved: DeviceRecord | undefined = undefined;
@@ -56,8 +69,14 @@ struct Index {
         this.twoFactorVisible = false;
         this.twoFactorInput = '';
       }
+      if (phase === 'connected') {
+        this.stopReconnect();
+      } else if (phase === 'failed' && this.reconnectActive) {
+        this.scheduleReconnectAttempt(1800);
+      }
     },
     onPasswordRequired: (message: string, retry: boolean): void => {
+      this.stopReconnect();
       this.passwordMessage = message;
       this.passwordError = retry ? '密码不正确，请重新输入' : '';
       this.passwordInput = '';
@@ -77,6 +96,7 @@ struct Index {
       this.banner = info.remoteSizeKnown ? '' : '未取得远端分辨率，触控定位可能不准。';
       this.saveOffer = !this.controller.isTargetSaved();
       this.screen = 'control';
+      this.userStopped = false;
     },
     onSessionEnded: (reason: string, unexpected: boolean, wasConnected: boolean): void => {
       this.passwordVisible = false;
@@ -86,6 +106,14 @@ struct Index {
       this.imeOpen = false;
       this.session = new SessionInfo();
       this.saveOffer = false;
+      if (this.reconnectActive || this.manualReconnectPending) {
+        return;
+      }
+      if (this.screen === 'control' && !this.userStopped && this.lastConnectInput.length > 0 &&
+        (unexpected || !wasConnected)) {
+        this.startReconnect(reason);
+        return;
+      }
       if (this.screen === 'control') {
         this.screen = 'manage';
         this.tab = 'connect';
@@ -100,6 +128,7 @@ struct Index {
     onDevicesChanged: (devices: DeviceRecord[]): void => {
       this.devices = devices;
       this.saveOffer = this.screen === 'control' && !this.controller.isTargetSaved();
+      this.refreshPresence();
     },
     onServerChanged: (config: ServerConfigData): void => {
       this.server = config;
@@ -109,6 +138,9 @@ struct Index {
     },
     onNotice: (message: string): void => {
       this.banner = message;
+    },
+    onCursorChanged: (): void => {
+      this.cursorSeq += 1;
     }
   };
 
@@ -123,9 +155,54 @@ struct Index {
     this.devices = this.controller.devices.slice();
     this.server = this.controller.server;
     this.warningText = this.controller.warning;
+    this.applyScreenChrome();
+    this.refreshPresence();
+    this.presenceTimer = setInterval((): void => {
+      this.refreshPresence();
+    }, 6000);
+  }
+
+  private refreshPresence(): void {
+    this.onlineIds = this.controller.readyDevices();
+  }
+
+  /** The management page stays portrait; the control page turns the phone into a landscape screen. */
+  onScreenChanged(): void {
+    this.applyScreenChrome();
+  }
+
+  private applyScreenChrome(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    const control = this.screen === 'control';
+    window.getLastWindow(context)
+      .then((win: window.Window): void => {
+        win.setPreferredOrientation(control ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT)
+          .catch((): void => {
+          });
+        win.setWindowLayoutFullScreen(control).catch((): void => {
+        });
+        const bars: window.SystemBarProperties = {
+          statusBarColor: control ? '#000000' : '#FFFFFF',
+          statusBarContentColor: control ? '#FFFFFF' : '#000000',
+          navigationBarColor: control ? '#000000' : '#FFFFFF',
+          navigationBarContentColor: control ? '#FFFFFF' : '#000000'
+        };
+        win.setWindowSystemBarProperties(bars).catch((): void => {
+        });
+      })
+      .catch((): void => {
+      });
   }
 
   aboutToDisappear(): void {
+    if (this.presenceTimer !== -1) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = -1;
+    }
+    this.stopReconnect();
     this.controller.shutdown();
     this.controller.detach();
   }
@@ -186,8 +263,12 @@ struct Index {
           banner: this.banner,
           imeOpen: this.imeOpen,
           hideImeSeq: this.hideImeSeq,
+          cursorSeq: this.cursorSeq,
           onDisconnect: (): void => {
             this.exitVisible = true;
+          },
+          onReconnect: (): void => {
+            this.manualReconnect();
           },
           onSaveDevice: (): void => {
             this.saveAlias = '';
@@ -198,6 +279,7 @@ struct Index {
       } else {
         ManageView({
           devices: this.devices,
+          onlineIds: this.onlineIds,
           server: this.server,
           phase: this.phase,
           statusText: this.statusText,
@@ -228,6 +310,10 @@ struct Index {
         })
       }
 
+      if (this.screen === 'control' &&
+        (this.reconnectActive || this.phase === 'connecting' || this.phase === 'authenticating')) {
+        this.connectingOverlay()
+      }
       if (this.passwordVisible) {
         this.passwordPanel()
       }
@@ -249,6 +335,57 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  connectingOverlay() {
+    Column() {
+      Column({ space: 12 }) {
+        LoadingProgress()
+          .width(48)
+          .height(48)
+          .color('#FF7A1A')
+        Text(this.overlayText())
+          .fontSize(14)
+          .fontColor('#FFFFFF')
+          .textAlign(TextAlign.Center)
+        Button(this.reconnectActive ? '停止重连' : '取消')
+          .fontSize(13)
+          .fontColor('#FFFFFF')
+          .height(32)
+          .padding({ left: 18, right: 18 })
+          .backgroundColor('#33FFFFFF')
+          .onClick(() => {
+            this.userStopped = true;
+            this.stopReconnect();
+            this.controller.cancelConnect();
+            this.screen = 'manage';
+            this.tab = 'connect';
+          })
+      }
+      .padding({ left: 30, right: 30, top: 22, bottom: 22 })
+      .backgroundColor('#E61B1D1F')
+      .borderRadius(16)
+      .border({ width: 1, color: '#33FFFFFF' })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#66000000')
+    .justifyContent(FlexAlign.Center)
+    .hitTestBehavior(HitTestMode.Block)
+  }
+
+  private overlayText(): string {
+    if (this.reconnectActive) {
+      if (this.reconnectAttempt > 0) {
+        return '正在重新连接（第 ' + this.reconnectAttempt + ' 次重试）';
+      }
+      return '正在重新连接…';
+    }
+    if (this.phase === 'authenticating') {
+      return '正在验证身份…';
+    }
+    return '正在连接…';
   }
 
   @Builder
@@ -292,6 +429,20 @@ struct Index {
           .onSubmit(() => {
             this.submitPassword();
           })
+        Row({ space: 6 }) {
+          Checkbox({ name: 'rememberPassword', group: 'password' })
+            .select(this.rememberPassword)
+            .width(20)
+            .height(20)
+            .onChange((value: boolean) => {
+              this.rememberPassword = value;
+            })
+          Text('记住密码（由内核加密保存，本应用不保存）')
+            .fontSize(12)
+            .fontColor('#5F6368')
+            .layoutWeight(1)
+        }
+        .width('100%')
         Row({ space: 12 }) {
           Button('稍后')
             .layoutWeight(1)
@@ -434,11 +585,22 @@ struct Index {
           .fontSize(16)
           .fontColor('#1F2329')
           .width('100%')
-        Text('断开后返回「连接」，已保存的设备保留。')
+        Text('断开后会被控端锁屏并返回「连接」，已保存的设备保留。')
           .fontSize(13)
           .fontColor('#5F6368')
           .width('100%')
         Row({ space: 12 }) {
+          Button('断开')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(15)
+            .backgroundColor('#B3261E')
+              .onClick(() => {
+                this.exitVisible = false;
+                this.userStopped = true;
+                this.stopReconnect();
+                this.controller.disconnect();
+              })
           Button('继续控制')
             .layoutWeight(1)
             .height(40)
@@ -448,17 +610,21 @@ struct Index {
             .onClick(() => {
               this.exitVisible = false;
             })
-          Button('断开')
-            .layoutWeight(1)
-            .height(40)
-            .fontSize(15)
-            .backgroundColor('#B3261E')
-            .onClick(() => {
-              this.exitVisible = false;
-              this.controller.disconnect();
-            })
-        }
-        .width('100%')
+          }
+          .width('100%')
+          Row({ space: 12 }) {
+            Button('返回桌面')
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(15)
+              .fontColor('#1F2329')
+              .backgroundColor('#E4E6EA')
+              .onClick(() => {
+                this.exitVisible = false;
+                this.moveToBackground();
+              })
+          }
+          .width('100%')
       }
       .width('86%')
       .padding(20)
@@ -581,13 +747,89 @@ struct Index {
   }
 
   private startConnect(raw: string, saved?: DeviceRecord): void {
+    this.stopReconnect();
+    this.userStopped = false;
     this.lastConnectInput = saved !== undefined ? saved.value : raw;
+    this.reconnectTarget = this.lastConnectInput;
+    this.reconnectSaved = saved;
     const error = this.controller.connect(raw, saved);
     this.warningText = this.controller.warning;
     if (error.length > 0) {
       this.errorText = error;
       this.needsSettings = error.startsWith('请先设置');
     }
+  }
+
+  /** Drawer "重连": drop the current session and reopen the same target, keeping it unlocked. */
+  private manualReconnect(): void {
+    this.stopReconnect();
+    if (this.reconnectTarget.length === 0) {
+      this.reconnectTarget = this.lastConnectInput;
+    }
+    if (this.reconnectTarget.length === 0) {
+      return;
+    }
+    this.userStopped = false;
+    if (this.phase === 'connected' || this.phase === 'connecting' || this.phase === 'authenticating') {
+      this.manualReconnectPending = true;
+      this.controller.disconnect(false);
+      this.manualReconnectPending = false;
+    }
+    this.screen = 'control';
+    this.startReconnect('手动重连');
+  }
+
+  /** An unexpected drop on the control page: retry the same target up to five times, then give up. */
+  private startReconnect(reason: string): void {
+    if (this.reconnectTarget.length === 0) {
+      this.screen = 'manage';
+      this.tab = 'connect';
+      this.endMessage = reason;
+      this.endVisible = true;
+      return;
+    }
+    this.reconnectActive = true;
+    this.reconnectAttempt = 0;
+    this.noticeText = reason;
+    this.scheduleReconnectAttempt(800);
+  }
+
+  private scheduleReconnectAttempt(delay: number): void {
+    if (!this.reconnectActive || this.reconnectTimer !== -1) {
+      return;
+    }
+    if (this.reconnectAttempt >= 5) {
+      this.failReconnect();
+      return;
+    }
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout((): void => {
+      this.reconnectTimer = -1;
+      if (!this.reconnectActive) {
+        return;
+      }
+      const error = this.controller.connect(this.reconnectTarget, this.reconnectSaved);
+      if (error.length > 0 && error !== '正在连接，请稍候') {
+        this.scheduleReconnectAttempt(1500);
+      }
+    }, delay);
+  }
+
+  private stopReconnect(): void {
+    this.reconnectActive = false;
+    this.reconnectAttempt = 0;
+    if (this.reconnectTimer !== -1) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = -1;
+    }
+  }
+
+  private failReconnect(): void {
+    this.stopReconnect();
+    this.screen = 'manage';
+    this.tab = 'connect';
+    this.endMessage = '自动重连 5 次未成功，已断开连接';
+    this.endVisible = true;
   }
 
   private handleSaveServer(config: ServerConfigData): string {
@@ -601,8 +843,19 @@ struct Index {
     return error;
   }
 
+  /** Keep the session alive and put the whole app in the background. */
+  private moveToBackground(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    const abilityContext = context as common.UIAbilityContext;
+    abilityContext.moveAbilityToBackground().catch((): void => {
+    });
+  }
+
   private submitPassword(): void {
-    const error = this.controller.submitPassword(this.passwordInput);
+    const error = this.controller.submitPassword(this.passwordInput, this.rememberPassword);
     this.passwordInput = '';
     if (error.length > 0) {
       this.passwordError = error;
@@ -610,6 +863,10 @@ struct Index {
     }
     this.passwordError = '';
     this.passwordVisible = false;
+    if (this.screen === 'manage' && this.lastConnectInput.length > 0) {
+      // Password accepted: turn the phone landscape right away and wait for the session on a loading card.
+      this.screen = 'control';
+    }
   }
 
   private submitTwoFactor(): void {
@@ -620,6 +877,9 @@ struct Index {
       return;
     }
     this.twoFactorVisible = false;
+    if (this.screen === 'manage' && this.lastConnectInput.length > 0) {
+      this.screen = 'control';
+    }
   }
 
   private saveDevice(): void {

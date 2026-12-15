@@ -97,6 +97,44 @@ test('zoomAbout keeps the remote point under the pivot fixed on a display with a
   assert.ok(before.x < 0, 'a monitor left of the primary one has negative coordinates');
 });
 
+test('the picture border itself is inside and a fraction outside is not', () => {
+  const v = model(1000, 500, 1000, 500);
+  const rect = v.contentRect;
+  const corner = v.localToRemote(rect.right, rect.bottom);
+  assert.equal(corner.inside, true);
+  assert.equal(corner.x, 999);
+  assert.equal(corner.y, 499);
+  assert.equal(v.localToRemote(rect.right + 0.5, rect.bottom).inside, false);
+  assert.equal(v.localToRemote(rect.left - 0.5, rect.top).inside, false);
+  assert.equal(v.localToRemote(rect.left, rect.top).inside, true);
+});
+
+test('pan is pinned on the axis that still has spare room', () => {
+  const v = model(1000, 500, 800, 1000);
+  v.zoomAbout(2, 500, 250);
+  const rect = v.contentRect;
+  assert.ok(rect.bottom - rect.top > 500, 'zoomed in, the picture is taller than the view');
+  assert.ok(rect.right - rect.left < 1000, 'the picture is still narrower than the view');
+  v.panBy(-100000, -100000);
+  assert.equal(v.panX, 0, 'a pan on a fitting axis is ignored');
+  assert.ok(v.contentRect.bottom >= 500 - 1e-6);
+  assert.ok(Math.abs((v.contentRect.left + v.contentRect.right) / 2 - 500) < 1e-6, 'the narrow axis stays centred');
+});
+
+test('zooming back out re-centres the picture and clears the pan', () => {
+  const v = model(1000, 500, 2000, 1000);
+  v.zoomAbout(3, 500, 250);
+  v.panBy(-300, -150);
+  v.zoomAbout(1 / 3, 500, 250);
+  assert.equal(v.zoom, 1);
+  assert.ok(Math.abs(v.panX) < 1e-6);
+  assert.ok(Math.abs(v.panY) < 1e-6);
+  const centre = v.localToRemote(500, 250);
+  assert.equal(centre.x, 1000);
+  assert.equal(centre.y, 500);
+  assert.equal(centre.inside, true);
+});
+
 test('an empty viewport never produces coordinates', () => {
   const v = new ViewportModel();
   const point = v.localToRemote(10, 10);

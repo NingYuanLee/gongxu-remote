@@ -4,6 +4,8 @@ import { DeviceRecord, ServerConfigData } from '../model/Models';
 @Component
 export struct ManageView {
   @Prop devices: DeviceRecord[] = [];
+  /** Saved device ids the kernel reports as online. */
+  @Prop onlineIds: string[] = [];
   @Prop @Watch('onServerProp') server: ServerConfigData = new ServerConfigData();
   @Prop phase: string = 'idle';
   @Prop statusText: string = '';
@@ -197,9 +199,18 @@ export struct ManageView {
             .width('100%')
             .padding({ top: 12, bottom: 12 })
         } else {
-          ForEach(this.devices, (device: DeviceRecord) => {
-            this.deviceRow(device)
-          }, (device: DeviceRecord) => device.id + '|' + device.alias + '|' + device.value + '|' + device.serverIdentity)
+          if (this.onlineDevices().length > 0) {
+            this.deviceGroupHeader('就绪', '#1F7A3D')
+            ForEach(this.onlineDevices(), (device: DeviceRecord) => {
+              this.deviceRow(device, true)
+            }, (device: DeviceRecord) => device.id + '|' + device.alias + '|' + device.value + '|' + device.serverIdentity)
+          }
+          if (this.offlineDevices().length > 0) {
+            this.deviceGroupHeader('未就绪（连接时需输入密码或确认服务器）', '#80868B')
+            ForEach(this.offlineDevices(), (device: DeviceRecord) => {
+              this.deviceRow(device, false)
+            }, (device: DeviceRecord) => device.id + '|' + device.alias + '|' + device.value + '|' + device.serverIdentity)
+          }
         }
       }
       .width('100%')
@@ -212,18 +223,47 @@ export struct ManageView {
   }
 
   @Builder
-  deviceRow(device: DeviceRecord) {
+  deviceGroupHeader(label: string, color: string) {
+    Row({ space: 6 }) {
+      Circle({ width: 6, height: 6 }).fill(color)
+      Text(label)
+        .fontSize(12)
+        .fontColor(color)
+    }
+    .width('100%')
+    .margin({ top: 6, bottom: 6 })
+  }
+
+  private onlineDevices(): DeviceRecord[] {
+    return this.devices.filter((device: DeviceRecord): boolean => this.onlineIds.indexOf(device.id) >= 0);
+  }
+
+  private offlineDevices(): DeviceRecord[] {
+    return this.devices.filter((device: DeviceRecord): boolean => this.onlineIds.indexOf(device.id) < 0);
+  }
+
+  @Builder
+  deviceRow(device: DeviceRecord, online: boolean) {
     Row() {
       Column({ space: 2 }) {
-        Text(device.alias.length > 0 ? device.alias : '未命名设备')
-          .fontSize(16)
-          .fontColor('#1F2329')
+        Row({ space: 6 }) {
+          Circle({ width: 8, height: 8 })
+            .fill(online ? '#35C759' : '#B0B4B9')
+          Text(device.alias.length > 0 ? device.alias : '未命名设备')
+            .fontSize(16)
+            .fontColor('#1F2329')
+        }
         Text((device.kind === 'id' ? 'ID · ' : 'IP · ') + device.display)
           .fontSize(13)
           .fontColor('#5F6368')
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+
+      Text(online ? '就绪' : '未就绪')
+        .fontSize(12)
+        .fontColor(online ? '#1F7A3D' : '#9AA0A6')
+        .padding({ right: 6 })
 
       Text('⋯')
         .fontSize(20)

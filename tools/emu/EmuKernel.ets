@@ -325,6 +325,23 @@ export function runtimeSetServerConfig(configJson: string): string {
   return JSON.stringify(applied);
 }
 
+export function runtimeGetDefaultPrivacyModeImpl(): string {
+  return 'emu-privacy';
+}
+
+export function runtimeGetPeerActionState(peerId: string): string {
+  return '{"hasStoredPassword":true}';
+}
+
+export function runtimeForgetPeerPassword(peerId: string): string {
+  hilog.info(DOMAIN, TAG, 'emu forget peer password %{public}s', peerId);
+  return reply(true, 'forget-password', '');
+}
+
+export function mainRemovePeer(id: string): void {
+  hilog.info(DOMAIN, TAG, 'emu remove peer %{public}s', id);
+}
+
 export function runtimeGetServerConfig(): string {
   const readback: EmuServerReadback = {
     mode: 'custom',
@@ -523,6 +540,32 @@ export function sessionRefresh(sessionId: string, display: number): string {
   }
   hilog.info(DOMAIN, TAG, 'emu refresh display=%{public}d', display);
   return reply(true, 'refresh', '');
+}
+
+export function sessionGetRenderStats(sessionId: string, display: number): string {
+  const session = sessions.get(sessionId);
+  if (session === undefined) {
+    return '{}';
+  }
+  return '{"latency_ms":40}';
+}
+
+export function sessionLockScreen(sessionId: string): string {
+  const session = sessions.get(sessionId);
+  if (session === undefined) {
+    return reply(false, 'lock', '模拟：会话不存在');
+  }
+  hilog.info(DOMAIN, TAG, 'emu lock screen');
+  return reply(true, 'lock', '');
+}
+
+export function sessionTogglePrivacyMode(sessionId: string, implKey: string, on: boolean): string {
+  const session = sessions.get(sessionId);
+  if (session === undefined) {
+    return reply(false, 'privacy', '模拟：会话不存在');
+  }
+  hilog.info(DOMAIN, TAG, 'emu privacy impl=%{public}s on=%{public}s', implKey, on ? 'true' : 'false');
+  return reply(true, 'privacy', '');
 }
 
 // ---- input -----------------------------------------------------------------------------

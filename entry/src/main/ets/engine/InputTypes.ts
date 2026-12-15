@@ -2,6 +2,9 @@
 
 export type MouseButton = 'left' | 'right';
 
+/** absolute: a touch lands where it is. relative: a slide moves the remote pointer like a touchpad. */
+export type PointerMode = 'absolute' | 'relative';
+
 export interface Modifiers {
   alt: boolean;
   ctrl: boolean;

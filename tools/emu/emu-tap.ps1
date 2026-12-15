@@ -3,6 +3,7 @@
 param(
   [string]$Text = '',
   [int]$Index = 0,
+  [switch]$Last,
   [switch]$Contains,
   [switch]$DumpOnly,
   [switch]$List
@@ -27,6 +28,8 @@ function Walk($node) {
 Walk $json
 if ($List) { foreach ($n in $found) { "$($n.text) | $($n.bounds) | clickable=$($n.clickable)" }; exit 0 }
 if ($found.Count -eq 0) { "not-found text=$Text"; exit 2 }
+# Dialog buttons come after the page they cover in the layout tree; -Last picks the topmost.
+if ($Last) { $Index = $found.Count - 1 }
 if ($Index -ge $found.Count) { "index-out-of-range text=$Text count=$($found.Count)"; exit 3 }
 $a = $found[$Index]
 $m = [regex]::Match($a.bounds, '^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$')

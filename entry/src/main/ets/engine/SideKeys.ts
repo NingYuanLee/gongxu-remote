@@ -10,9 +10,13 @@ export type SideKeyId =
   | 'enter'
   | 'space'
   | 'rightClick'
-  | 'win';
+  | 'win'
+  | 'printscreen'
+  | 'ime'
+  | 'showDesktop'
+  | 'showAllWindows';
 
-export type SideKeyKind = 'tap' | 'modifier' | 'rightMode';
+export type SideKeyKind = 'tap' | 'modifier' | 'rightMode' | 'local';
 export type SideKeyColumn = 'left' | 'right';
 
 export interface SideKeySpec {
@@ -29,21 +33,32 @@ export const LEFT_COLUMN: SideKeySpec[] = [
   { id: 'tab', label: 'Tab', kind: 'tap', remoteName: 'VK_TAB', column: 'left' },
   { id: 'shift', label: 'Shift', kind: 'modifier', remoteName: 'VK_SHIFT', column: 'left' },
   { id: 'ctrl', label: 'Ctrl', kind: 'modifier', remoteName: 'VK_CONTROL', column: 'left' },
+  { id: 'win', label: 'Win', kind: 'modifier', remoteName: 'Meta', column: 'left' },
   { id: 'alt', label: 'Alt', kind: 'modifier', remoteName: 'VK_MENU', column: 'left' }
 ];
 
 export const RIGHT_COLUMN: SideKeySpec[] = [
-  { id: 'backspace', label: '退格', kind: 'tap', remoteName: 'VK_BACK', column: 'right' },
-  { id: 'enter', label: '回车', kind: 'tap', remoteName: 'VK_RETURN', column: 'right' },
-  { id: 'space', label: '空格', kind: 'tap', remoteName: 'VK_SPACE', column: 'right' },
-  { id: 'rightClick', label: '右键', kind: 'rightMode', remoteName: '', column: 'right' },
-  { id: 'win', label: 'Win', kind: 'modifier', remoteName: 'Meta', column: 'right' }
+  { id: 'printscreen', label: 'PrtSc', kind: 'tap', remoteName: 'VK_SNAPSHOT', column: 'right' },
+  { id: 'backspace', label: '⌫', kind: 'tap', remoteName: 'VK_BACK', column: 'right' },
+  { id: 'enter', label: 'Enter', kind: 'tap', remoteName: 'VK_RETURN', column: 'right' },
+  { id: 'showDesktop', label: '显示桌面', kind: 'local', remoteName: '', column: 'right' },
+  { id: 'showAllWindows', label: '所有窗口', kind: 'local', remoteName: '', column: 'right' },
+  { id: 'ime', label: '⌨', kind: 'local', remoteName: '', column: 'right' }
 ];
 
-export const ALL_SIDE_KEYS: SideKeySpec[] = LEFT_COLUMN.concat(RIGHT_COLUMN);
+/** Keys used by the drawer/scroll-slider buttons or by tests; no column renders them. */
+const EXTRA_KEYS: SideKeySpec[] = [
+  { id: 'space', label: 'Space', kind: 'tap', remoteName: 'VK_SPACE', column: 'left' },
+  { id: 'rightClick', label: '右键', kind: 'rightMode', remoteName: '', column: 'right' }
+];
+
+export const ALL_SIDE_KEYS: SideKeySpec[] = LEFT_COLUMN.concat(RIGHT_COLUMN).concat(EXTRA_KEYS);
 
 /** Stage C: only these four keys are wired in the control page until acceptance 01-05 pass. */
-export const STAGE_ONE_KEY_IDS: SideKeyId[] = ['shift', 'ctrl', 'enter', 'rightClick'];
+export const STAGE_ONE_KEY_IDS: SideKeyId[] = [
+  'esc', 'tab', 'shift', 'ctrl', 'win', 'alt',
+  'printscreen', 'backspace', 'enter', 'showDesktop', 'showAllWindows', 'ime'
+];
 
 export function sideKeySpec(id: SideKeyId): SideKeySpec {
   for (const spec of ALL_SIDE_KEYS) {

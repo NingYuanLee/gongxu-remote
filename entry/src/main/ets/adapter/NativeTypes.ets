@@ -24,6 +24,15 @@ export interface NativeEvent {
   fingerprint?: string;
   show?: string;
   message?: string;
+  /** Cursor events: cursor_position uses x/y, cursor_data adds a bitmap and its hotspot. */
+  id?: string;
+  x?: string;
+  y?: string;
+  width?: string;
+  height?: string;
+  hotx?: string;
+  hoty?: string;
+  colors?: string;
 }
 
 export interface ActionResponse {

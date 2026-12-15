@@ -3,24 +3,33 @@
  * never decides input semantics: it receives logical events from the interaction engine
  * and translates them to native payloads.
  */
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   buildMarker,
+  mainRemovePeer,
   nativeVersion,
+  runtimeForgetPeerPassword,
+  runtimeGetPeerActionState,
   runtimeGetServerConfig,
   runtimeInit,
   runtimeSetServerConfig,
+  runtimeGetDefaultPrivacyModeImpl,
   sessionAdd,
   sessionBindSurface,
   sessionClose,
   sessionInputKey,
   sessionInputString,
+  sessionLockScreen,
   sessionLogin,
   sessionPollEvents,
   sessionRefresh,
+  sessionGetRenderStats,
   sessionSend2fa,
   sessionSendMouse,
+  sessionSetShowRemoteCursor,
   sessionSetSize,
-  sessionStart
+  sessionStart,
+  sessionTogglePrivacyMode
 } from 'rustdesk-ohrs';
 import type {
   InputSink,
@@ -42,6 +51,9 @@ import {
   ServerConfigEnvelope,
   SessionStartOptions
 } from './NativeTypes';
+
+const DOMAIN = 0x0001;
+const TAG = 'LingqiRemote';
 
 export class InitResult {
   ok: boolean = false;
@@ -93,6 +105,10 @@ class MousePayload {
   buttons?: string;
   x?: string;
   y?: string;
+  ctrl?: string;
+  shift?: string;
+  alt?: string;
+  command?: string;
 }
 
 export class RustDeskAdapter implements InputSink {
@@ -189,8 +205,8 @@ export class RustDeskAdapter implements InputSink {
     return this.parse((): string => sessionPollEvents(this.activeSessionId, limit));
   }
 
-  login(password: string): ActionResponse {
-    const payload = JSON.stringify({ password: password, remember: false });
+  login(password: string, remember: boolean): ActionResponse {
+    const payload = JSON.stringify({ password: password, remember: remember });
     return this.parse((): string => sessionLogin(this.activeSessionId, payload));
   }
 
@@ -199,9 +215,19 @@ export class RustDeskAdapter implements InputSink {
   }
 
   closeSession(): void {
+    const sessionId = this.detachSession();
+    this.closeSessionById(sessionId);
+  }
+
+  /** Forgets the active session without closing it, so a delayed close cannot hit a newer session. */
+  detachSession(): string {
     const sessionId = this.activeSessionId;
     this.activeSessionId = '';
     this.controlAllowed = false;
+    return sessionId;
+  }
+
+  closeSessionById(sessionId: string): void {
     if (sessionId.length === 0) {
       return;
     }
@@ -210,6 +236,29 @@ export class RustDeskAdapter implements InputSink {
     } catch (error) {
       // closing a session that the kernel already dropped is not an error for the app
     }
+  }
+
+  lockScreen(): ActionResponse {
+    return this.parse((): string => sessionLockScreen(this.activeSessionId));
+  }
+
+  /** Blanks the peer's physical monitor while this session runs (RustDesk privacy mode). */
+  setPrivacyMode(on: boolean): ActionResponse {
+    if (this.activeSessionId.length === 0) {
+      const missing: ActionResponse = { ok: false, action: 'privacy', message: '会话不存在' };
+      return missing;
+    }
+    let impl = '';
+    try {
+      impl = runtimeGetDefaultPrivacyModeImpl();
+    } catch (error) {
+      impl = '';
+    }
+    if (impl.length === 0) {
+      const unsupported: ActionResponse = { ok: false, action: 'privacy', message: '内核未提供隐私模式实现' };
+      return unsupported;
+    }
+    return this.parse((): string => sessionTogglePrivacyMode(this.activeSessionId, impl, on));
   }
 
   bindSurface(display: number, surfaceId: string): ActionResponse {
@@ -224,8 +273,51 @@ export class RustDeskAdapter implements InputSink {
     return this.parse((): string => sessionRefresh(this.activeSessionId, display));
   }
 
+  /** Raw kernel render statistics JSON (latency/fps), or an empty string when unavailable. */
+  getRenderStats(display: number): string {
+    if (this.activeSessionId.length === 0) {
+      return '';
+    }
+    try {
+      return sessionGetRenderStats(this.activeSessionId, display);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /** Ask the kernel to stream the remote cursor bitmap and position instead of hiding it in frames. */
+  setShowRemoteCursor(enabled: boolean): ActionResponse {
+    return this.parse((): string => sessionSetShowRemoteCursor(this.activeSessionId, enabled));
+  }
+
   setControlAllowed(allowed: boolean): void {
     this.controlAllowed = allowed;
+  }
+
+  getPeerActionState(peerId: string): string {
+    if (peerId.length === 0) {
+      return '';
+    }
+    try {
+      return runtimeGetPeerActionState(peerId);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /** Drops the kernel's own record for a peer (including the password it stores for it). */
+  forgetPeer(peerId: string): void {
+    if (peerId.length === 0) {
+      return;
+    }
+    try {
+      mainRemovePeer(peerId);
+    } catch (error) {
+    }
+    try {
+      runtimeForgetPeerPassword(peerId);
+    } catch (error) {
+    }
   }
 
   parseDisplays(raw: string | undefined): PeerDisplayInfo[] {
@@ -284,7 +376,8 @@ export class RustDeskAdapter implements InputSink {
           const payload = new MousePayload();
           payload.x = String(pointer.x);
           payload.y = String(pointer.y);
-          sessionSendMouse(sessionId, JSON.stringify(payload));
+          this.fillMouseModifiers(payload, pointer.modifiers);
+          this.sendMouseToKernel(sessionId, payload);
           break;
         }
         case 'pointerDown': {
@@ -292,7 +385,8 @@ export class RustDeskAdapter implements InputSink {
           const payload = new MousePayload();
           payload.type = 'down';
           payload.buttons = pointer.button;
-          sessionSendMouse(sessionId, JSON.stringify(payload));
+          this.fillMouseModifiers(payload, pointer.modifiers);
+          this.sendMouseToKernel(sessionId, payload);
           break;
         }
         case 'pointerUp': {
@@ -300,7 +394,8 @@ export class RustDeskAdapter implements InputSink {
           const payload = new MousePayload();
           payload.type = 'up';
           payload.buttons = pointer.button;
-          sessionSendMouse(sessionId, JSON.stringify(payload));
+          this.fillMouseModifiers(payload, pointer.modifiers);
+          this.sendMouseToKernel(sessionId, payload);
           break;
         }
         case 'wheel': {
@@ -309,7 +404,8 @@ export class RustDeskAdapter implements InputSink {
           payload.type = 'wheel';
           payload.x = String(wheel.dx);
           payload.y = String(wheel.dy);
-          sessionSendMouse(sessionId, JSON.stringify(payload));
+          this.fillMouseModifiers(payload, wheel.modifiers);
+          this.sendMouseToKernel(sessionId, payload);
           break;
         }
         case 'text': {
@@ -326,6 +422,29 @@ export class RustDeskAdapter implements InputSink {
   private sendKey(sessionId: string, name: string, down: boolean, press: boolean, modifiers: Modifiers): void {
     const payload = new KeyPayload(name, down, press, modifiers.alt, modifiers.ctrl, modifiers.shift, modifiers.command);
     sessionInputKey(sessionId, JSON.stringify(payload));
+  }
+  /** The official client attaches the held modifiers to every mouse event as 'true' strings. */
+  private fillMouseModifiers(payload: MousePayload, modifiers: Modifiers): void {
+    if (modifiers.ctrl) {
+      payload.ctrl = 'true';
+    }
+    if (modifiers.shift) {
+      payload.shift = 'true';
+    }
+    if (modifiers.alt) {
+      payload.alt = 'true';
+    }
+    if (modifiers.command) {
+      payload.command = 'true';
+    }
+  }
+
+  private sendMouseToKernel(sessionId: string, payload: MousePayload): void {
+    hilog.info(DOMAIN, TAG,
+      'mouse type=%{public}s buttons=%{public}s x=%{public}s y=%{public}s ctrl=%{public}s shift=%{public}s',
+      payload.type ?? 'move', payload.buttons ?? '', payload.x ?? '', payload.y ?? '',
+      payload.ctrl ?? '-', payload.shift ?? '-');
+    sessionSendMouse(sessionId, JSON.stringify(payload));
   }
 
   private fillServerResult(result: ServerConfigResult, source: ServerConfigEnvelope): void {

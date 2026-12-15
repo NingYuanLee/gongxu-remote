@@ -33,7 +33,12 @@ function harness(): Harness {
   const viewport = new ViewportModel();
   viewport.setRemoteSize(2000, 1000);
   viewport.setViewSize(1000, 500);
-  const engine = new InteractionEngine({ sink: sink, canSend: () => true, viewport: viewport });
+  const engine = new InteractionEngine({
+    sink: sink,
+    canSend: () => true,
+    viewport: viewport
+  });
+  engine.setPointerMode('absolute');
   return { engine: engine, sink: sink, viewport: viewport };
 }
 
@@ -55,21 +60,22 @@ function labels(specs: SideKeySpec[]): string[] {
   return specs.map((spec: SideKeySpec): string => spec.label);
 }
 
-test('layout: left column is Esc, Tab, Shift, Ctrl, Alt in this order', () => {
-  assert.deepEqual(ids(LEFT_COLUMN), ['esc', 'tab', 'shift', 'ctrl', 'alt']);
-  assert.deepEqual(labels(LEFT_COLUMN), ['Esc', 'Tab', 'Shift', 'Ctrl', 'Alt']);
+test('layout: left column is Esc, Tab, Shift, Ctrl, Win, Alt in this order', () => {
+  assert.deepEqual(ids(LEFT_COLUMN), ['esc', 'tab', 'shift', 'ctrl', 'win', 'alt']);
+  assert.deepEqual(labels(LEFT_COLUMN), ['Esc', 'Tab', 'Shift', 'Ctrl', 'Win', 'Alt']);
   assert.ok(LEFT_COLUMN.every((spec: SideKeySpec): boolean => spec.column === 'left'));
 });
 
-test('layout: right column is Backspace, Enter, Space, Right-click, Win in this order', () => {
-  assert.deepEqual(ids(RIGHT_COLUMN), ['backspace', 'enter', 'space', 'rightClick', 'win']);
-  assert.deepEqual(labels(RIGHT_COLUMN), ['退格', '回车', '空格', '右键', 'Win']);
+test('layout: right column is PrtSc, Backspace, Enter, Show desktop, All windows, Keyboard', () => {
+  assert.deepEqual(ids(RIGHT_COLUMN),
+    ['printscreen', 'backspace', 'enter', 'showDesktop', 'showAllWindows', 'ime']);
+  assert.deepEqual(labels(RIGHT_COLUMN), ['PrtSc', '⌫', 'Enter', '显示桌面', '所有窗口', '⌨']);
   assert.ok(RIGHT_COLUMN.every((spec: SideKeySpec): boolean => spec.column === 'right'));
 });
 
-test('layout: only the local right-click mode key has no native key name', () => {
+test('layout: local keys carry no native key name', () => {
   for (const spec of ALL_SIDE_KEYS) {
-    if (spec.kind === 'rightMode') {
+    if (spec.kind === 'rightMode' || spec.kind === 'local') {
       assert.equal(spec.remoteName, '');
     } else {
       assert.ok(spec.remoteName.length > 0);
@@ -77,9 +83,12 @@ test('layout: only the local right-click mode key has no native key name', () =>
   }
 });
 
-test('stage gate: only Shift, Ctrl, Enter and Right-click are wired until 01-05 pass', () => {
-  assert.deepEqual(STAGE_ONE_KEY_IDS, ['shift', 'ctrl', 'enter', 'rightClick']);
-  assert.deepEqual(ids(stageOneKeys()), ['shift', 'ctrl', 'enter', 'rightClick']);
+test('stage gate: all twelve side keys are wired', () => {
+  assert.deepEqual(STAGE_ONE_KEY_IDS, [
+    'esc', 'tab', 'shift', 'ctrl', 'win', 'alt',
+    'printscreen', 'backspace', 'enter', 'showDesktop', 'showAllWindows', 'ime'
+  ]);
+  assert.deepEqual(ids(stageOneKeys()), STAGE_ONE_KEY_IDS);
 });
 
 test('tap keys fire exactly one press and no down or up', () => {
@@ -98,7 +107,7 @@ test('tap keys carry the modifiers that are held', () => {
   keyTap(h, 'tab', 2);
   keyTap(h, 'space', 3);
   h.engine.sideKeyUp('shift', 1, true);
-  assert.deepEqual(h.sink.log(), ['ShiftDown', 'Tab(shift=true)', 'Space(shift=true)', 'ShiftUp(shift=true)']);
+  assert.deepEqual(h.sink.log(), ['ShiftDown(shift=true)', 'Tab(shift=true)', 'Space(shift=true)', 'ShiftUp']);
 });
 
 test('a tap key released outside its cap sends nothing', () => {
@@ -113,7 +122,7 @@ test('Alt held, Tab tapped: one Alt+Tab, Alt stays until release', () => {
   h.engine.sideKeyDown('alt', 1);
   keyTap(h, 'tab', 2);
   h.engine.sideKeyUp('alt', 1, true);
-  assert.deepEqual(h.sink.log(), ['AltDown', 'Tab(alt=true)', 'AltUp(alt=true)']);
+  assert.deepEqual(h.sink.log(), ['AltDown(alt=true)', 'Tab(alt=true)', 'AltUp']);
 });
 
 test('Win alone is one down then one up; desktop taps while it is held carry command', () => {
@@ -121,7 +130,7 @@ test('Win alone is one down then one up; desktop taps while it is held carry com
   h.engine.sideKeyDown('win', 1);
   tap(h, 100, 100, 2);
   h.engine.sideKeyUp('win', 1, true);
-  assert.deepEqual(h.sink.log(), ['WinDown', 'Move(200,200)', 'LeftDown', 'LeftUp', 'WinUp(command=true)']);
+  assert.deepEqual(h.sink.log(), ['WinDown(command=true)', 'Move(200,200)', 'LeftDown', 'LeftUp', 'WinUp']);
   const down = h.sink.events[2];
   assert.equal(down.type === 'pointerDown' && down.modifiers.command, true);
 });
@@ -137,16 +146,16 @@ test('three modifiers held together reach the tap key and the pointer', () => {
   h.engine.sideKeyUp('ctrl', 2, true);
   h.engine.sideKeyUp('shift', 1, true);
   assert.deepEqual(h.sink.log(), [
-    'ShiftDown',
-    'CtrlDown(shift=true)',
-    'AltDown(ctrl=true,shift=true)',
+    'ShiftDown(shift=true)',
+    'CtrlDown(ctrl=true,shift=true)',
+    'AltDown(alt=true,ctrl=true,shift=true)',
     'Enter(alt=true,ctrl=true,shift=true)',
     'Move(200,200)',
     'LeftDown',
     'LeftUp',
-    'AltUp(alt=true,ctrl=true,shift=true)',
-    'CtrlUp(ctrl=true,shift=true)',
-    'ShiftUp(shift=true)'
+    'AltUp(ctrl=true,shift=true)',
+    'CtrlUp(shift=true)',
+    'ShiftUp'
   ]);
 });
 
@@ -155,16 +164,16 @@ test('two fingers on the same modifier key send one down and one up', () => {
   h.engine.sideKeyDown('ctrl', 1);
   h.engine.sideKeyDown('ctrl', 2);
   h.engine.sideKeyUp('ctrl', 1, true);
-  assert.deepEqual(h.sink.log(), ['CtrlDown']);
+  assert.deepEqual(h.sink.log(), ['CtrlDown(ctrl=true)']);
   h.engine.sideKeyUp('ctrl', 2, true);
-  assert.deepEqual(h.sink.log(), ['CtrlDown', 'CtrlUp(ctrl=true)']);
+  assert.deepEqual(h.sink.log(), ['CtrlDown(ctrl=true)', 'CtrlUp']);
 });
 
 test('a cancelled modifier key is released', () => {
   const h = harness();
   h.engine.sideKeyDown('alt', 1);
   h.engine.sideKeyCancel('alt', 1);
-  assert.deepEqual(h.sink.log(), ['AltDown', 'AltUp(alt=true)']);
+  assert.deepEqual(h.sink.log(), ['AltDown(alt=true)', 'AltUp']);
   assert.equal(h.engine.isKeyHeld('alt'), false);
 });
 

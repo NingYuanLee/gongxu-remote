@@ -168,3 +168,77 @@ BUILD SUCCESSFUL in 2 s 514 ms
 待真机复核：只读状态下会话栏标题宽度塌成 0，看不到「… · 只读」（其余状态正常显示「EMU-WINDOWS · 中继」）。
 
 模拟器不覆盖内核 B1–B5，也不替代真机签名与装机。
+
+## 交接队列 H1–H3（2026-12-13）
+
+本轮模拟器未能启动：`devecocli emulator start "Mate 90 Pro"` 超时，随后 `hdc list targets` 仍为空，`devecocli emulator list` 显示 `stopped`，因此本轮结论均来自源码、既有布局树证据与 Node 单测，未新增模拟器/真机证据。
+
+| 编号 | 状态 | 做了什么 | 证据 |
+| --- | --- | --- | --- |
+| H1 只读标题塌宽 | 已改代码，待设备复核 | 根因由 `tests/out/emu/s0-readonly.txt` 的 bounds 定位：工具栏 5 个按钮占据 x=70…1280 整行宽度，`layoutWeight(1)` 的标题被压到 0 宽；`sessionBar()` 改为两行（标题 + 收起/工具 一行，操作按钮一行），并加注释说明原因 | `entry/src/main/ets/view/ControlView.ets` 的 `sessionBar()`；`arkts_check` 无错误；产品构建 BUILD SUCCESSFUL |
+| H2 场景矩阵脚本 | 已新增，待设备执行 | 新增 `tools/emu/run_matrix.ps1`：逐场景先回到连接页（处理密码/两步/确认/断开确认/已断开弹窗），再调用 `emu-scenario.ps1`，按预期文本判定并汇总到 `tests/out/emu/matrix-summary.txt`，任一场景失败非零退出 | 脚本解析通过；无设备时按设计输出「模拟器不在线」并 exit 1（本轮实测） |
+| H3 引擎单测补充 | 已完成 | 新增 10 项：只读中途收权后拖动/修饰键只在本地清理、只读下开始的拖动与控制恢复后都不补发、只读下文本丢弃；内容矩形边界（含右/下边界像素、半像素外、滑动越界夹取、越界起点不按下）；缩放到适配轴后平移只夹另一轴、缩回 1 倍重居中 | 71/71 全绿；反向验证：去掉 `clamp` 后 4 项失败、去掉 `emitTap` 的 `canSend` 门控后 2 项失败，均已还原 |
+
+## 真机签名、装机与启动（2026-12-14）
+
+- 真机已连接（HUAWEI Pura 80 Pro，HarmonyOS API 26）。先用**未签名包**试装，系统按预期拒绝：`code:9568320 error: no signature file`。
+- 自动签名：`devecocli signature generate` 不可用（报「Unable to create the profile file due to missing devices」，`devecocli auth status` 已登录、`devecocli device view` 也能看到设备）；改走 IDE：`File → Project Structure → 签名配置` 中「自动生成签名文件」已勾选，点「确定」后生成材料并写入 `.sign/sign-config.json5`（材料在用户目录 `.ohos/config`，未进仓库）。
+- 仅写 `.sign/sign-config.json5` 时 hvigor 仍报 `No signingConfig found for product default`；在 `build-profile.json5` 的 product 中补 `"signingConfig": "default"` 后构建成功并验签通过。
+- 产物：`entry/build/default/outputs/default/entry-default-signed.hap`（16,040,516 字节），`hap-sign-tool verify-app success`。
+- 装机与启动：`hdc install -r` 成功；`aa start` 成功；连接页正常渲染（截图与布局见 `tests/out/device/`，已忽略）。
+- 首次真机跑 `tools/deploy.ps1` 暴露一个脚本缺陷：`hap-sign-tool` 往 stderr 写 WARN，PowerShell `Stop` 偏好把 `2>&1` 的 stderr 变成终止错误，验签后中断。已改为在验签调用期间临时 `Continue`，复跑整链路通过：验签 → 装机 → 启动 → 抓日志（16,381 行，应用相关 1,124 行）→ 截图。
+
+**尚未验证**：H1 的只读标题（需要一次真实会话）；B2–B5、01–09 仍要真实 RustDesk 被控端与机主在手机上填写连接参数。
+
+## 证据与命令（真机）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -SkipBuild -Serial <序列号>
+# → tests/out/device/summary.txt、verify.txt、install.txt、start.txt、hilog-app.txt、screen.jpeg
+```
+
+## 真机反馈迭代（2026-12-14）
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 记住密码 | 密码框新增复选框，默认不勾选；勾选后 `sessionLogin` 传 `remember=true`，由内核加密保存，App 不保存密码 | `RustDeskAdapter.login(password, remember)`、`AppController.submitPassword`、`Index.passwordPanel` |
+| 触摸板指针 | 引擎新增 `relative` 模式并设为默认：滑动按位移移动指针（起点为远端中心、夹在桌面内），点按在当前指针处点击；侧栏「指针/触摸」切回绝对模式；本地圆环随指针位置显示 | `InteractionEngine` 的 `setPointerMode`/`cursorPoint`；单测 75/75（含默认模式、位移换算、边界夹取、只读门控） |
+| 横竖屏 | 管理页固定竖屏；进入控制页切横屏，返回切回竖屏 | `Index.applyScreenChrome()`（`setPreferredOrientation` + 全屏 + 系统栏黑色）；竖屏管理页截图 `tests/out/device/v5-manage.jpeg` |
+| 底部白边 | 控制页根容器 `expandSafeArea`，全屏布局，系统导航栏背景改黑 | 待重连后截图复核 |
+| 控制页布局 | 去掉顶部工具条；画面全高贴边；左列 Shift/Ctrl + 输入法/指针/保存设备/隐藏侧键，右列 回车/右键 + 断开；标题改左上角半透明浮层 | 横屏控制页截图 `tests/out/device/current.jpeg`（标题「lny · 中继」可见，即 H1 在真机正常态通过） |
+
+### 第二轮真机反馈（2026-12-14）
+
+- 去掉「隐藏/显示侧键」按钮，两列侧键常驻。
+- 修复「Ctrl/Shift+鼠标点选无效」：根因是修饰键的 keyDown 事件没有带上自身修饰标志，内核状态因此滞后；改为登记后计算再发送，抬起后按新状态发送。新增回归用例（keyDown/keyUp 标志、Ctrl+Shift+点击、指针模式右键），79/79。
+- 启用内核光标 `sessionSetShowRemoteCursor(true)` 后由内核渲染真实指针；移除 App 自绘光标（实测会双光标、形状卡死），触屏模式才画触摸圆环；指针模式下右键键直接在当前指针处右击。
+- 「输入法」按钮在请求焦点后显式拉起系统软键盘；模式按钮改名为「指针/触摸」。
+- 构造与装机：BUILD SUCCESSFUL，签名验签通过并 `install -r` 成功；待机主重连复核光标、修饰键、键盘与白边。
+
+- 触屏手势：按下不立即点击；250 ms 内快速抬起且位移 < 10 px 才算单击；按住满 250 ms 进入拖动（起点按下，之后小位移也拖动）；快速滑出只悬停不点击。新增 5 项时间/拖动单测，84/84。
+- 光标改为 App 绘制内核位图（按 id 缓存，处理 cursor_id 切换）；鼠标事件补带修饰标志；指针模式支持长按拖动，左上角增加「拖动中」指示。85/85 单测通过，已装机。
+- 控制页右上角新增「☰」菜单（指针/触摸并列切换、输入法、保存设备、断开）；左右侧键改为各 5 键：左 Esc/Shift/Ctrl/Win/Alt，右 Del/Tab/Enter/空格/右键，十键全部接入。85/85 通过并装机。
+- 移除输入法按钮，改为 I 形光标下单击自动弹键盘；断开弹窗新增「返回桌面」；控制页标题/提示移入右上角菜单。85/85、24/24 通过并装机。
+- 侧键改为左 6（Esc/Shift/Ctrl/Win/Alt/Space）右 5（⌫/Tab/Enter/右键/PrtSc），两列内侧加竖向滚动滑块（18px=1 格，松手回中）。86/86 通过，待装机。
+- 滚动滑块仅保留右侧并加宽（32 宽、滑块 24×42），按住偏离中心会每 80 ms 连续发滚轮，松手回中。86/86 通过并装机。
+
+## 第三轮真机反馈（2026-12-14 晚）
+
+- 滚轮控件改成鼠标滚轮形态：横轴固定在原位，上下拨动时纹路原地旋转，每 15px 发一格滚轮；反向拨动可抵消。
+- 按键按下与滚轮拨动加入马达短振（`model/Haptics.ets`，`ohos.permission.VIBRATE`，28ms 节流）。
+- 控制页左下角新增信号条：4 格矩形，强=绿色、中等=黄色、弱=红色，异常时全灰并显示红 ✗；每 1.5s 采样一次。
+- 意外断线自动重连：最多 5 次、间隔约 1.8s，第 5 次仍失败则回到管理页并提示；首次连接与每次重试都有居中 loading 浮窗和「第 N 次重试」文案，可手动停止。
+- 采样来源：`sessionGetRenderStats` 的 latency 优先，取不到时按最近内核事件活跃度与轮询失败数估算（真机待验证返回字段）。
+- 87/87 单测、25/25 静态自检、BUILD SUCCESSFUL，已更新 `work/deliver/lingqiRemote-latest.hap`。
+- 抽屉新增「重连」（断开当前会话后立即重连同一目标）；断开确认弹窗左右互换；断开前锁屏、控制期间隐私模式关闭被控显示器（不支持时提示且不阻断）。
+- 2026-12-14 移除已保存设备时同步调用 `mainRemovePeer` + `runtimeForgetPeerPassword` 清掉内核侧 ID 记录与保存的密码；连接页设备列表按在线/离线分组（`runtimeGetPeerActionState` 每 6s 查询，状态字段兼容 online/is_online/isOnline/status）。
+- 2026-12-14 修复：I 形判定上下横条改按墨迹范围取样（此前仍按 66px 画布，永远取不到）；兜底阈值放宽到宽/高<=0.62、填充<=0.6。
+- 2026-12-14 侧键两列改为撑满高度 SpaceBetween 均分，首键上沿与菜单、末键下沿与右键对齐；去掉 SideKeyBar 横向内边距避免右侧键被挤窄。
+- 2026-12-14 滚轮改为竖长深色圆柱+灰色横条，拨动时横条原地滚动。
+- 2026-12-14 重连/连接修复：取消/停止重连不再被立即重连覆盖（userStopped 守卫）；loading 只在控制页横屏显示；密码/2FA 通过即切控制页横屏再 loading；手动重连保持控制页。
+- 2026-12-14 连接中收到 “Connection Error” 视为异常断线并触发重连；信号条随即显示全灰+红✗。
+- 2026-12-14 断开锁屏修复：先锁屏/恢复隐私模式，再 detach 会话并延时关闭（此前先清空 activeSessionId 导致锁屏调用无效）。
+- 2026-12-14 管理页在线状态改为服务端 PunchHole 探测（`model/PeerProbe.ets`，UDP 21116，PunchHoleRequest/PunchHoleResponse）：返回地址即在线，OFFLINE/ID_NOT_EXIST 即离线；只在管理页前台时轮询，不建立会话。已放弃内核 action state 解析（仅返回 hasStoredPassword）。
+- 2026-12-14 手动断开后回管理页修复：userStopped 只用于抑制自动重连，不再阻断页面跳转。
+- 2026-12-14 在线状态最终口径：ID 保存的设备没有 IP，无法 ping；LAN 发现返回 0；hbbs 对未注册 socket 的 OnlineRequest/PunchHoleRequest 静默丢弃。改为「就绪/未就绪」：内核仍保存该设备密码且属于当前服务器=就绪，否则未就绪（连接需密码/确认服务器）。已装机。
+- 2026-12-14 修复手动重连：`disconnect(lockRemote=false)` 不再锁被控端；手动重连改走重连循环（800ms 后发起，等旧会话 600ms 关闭），loading 显示第 N 次并可取消；取消/断开后的 userStopped 改为粘性，直到下一次主动连接或会话就绪才清除，避免取消后又被自动重连拉回去。
