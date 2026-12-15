@@ -37,12 +37,6 @@ export struct SideKeyBar {
               offsetY: this.pressed.indexOf(spec.id) >= 0 ? 1 : 3
             })
             .translate({ y: this.pressed.indexOf(spec.id) >= 0 ? 2 : 0 })
-            .onAreaChange((oldValue: Area, newValue: Area) => {
-              this.sizes.set(spec.id, [newValue.width as number, newValue.height as number]);
-            })
-            .onTouch((event: TouchEvent) => {
-              this.handleKeyTouch(spec.id, event);
-            })
           if (spec.id === 'ime') {
             Stack({ alignContent: Alignment.Center }) {
               this.keyboardIcon()
@@ -55,6 +49,12 @@ export struct SideKeyBar {
         }
         .width(60)
         .height(48)
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          this.sizes.set(spec.id, [newValue.width as number, newValue.height as number]);
+        })
+        .onTouch((event: TouchEvent) => {
+          this.handleKeyTouch(spec.id, event);
+        })
       }, (spec: SideKeySpec) => spec.id)
     }
     .width('100%')
