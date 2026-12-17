@@ -22,6 +22,8 @@
 
 HAR 内的 `package/LICENSE` 声明为 MIT；其来源仓库 ToRustDesk 整体采用 AGPL-3.0，HAR 内的原生库由 RustDesk 上游代码构建。两处声明不一致，本工程按更严格的 AGPL-3.0 处理：根目录保留上游 `LICENSE` 全文，`oh-package.json5` 声明 `AGPL-3.0`。对外分发前需重新核对许可义务、源码提供义务与商标、签名、商店要求。
 
+原生桥接组件的[对应源码、基线和补丁](https://github.com/llllliuke/ToRustDesk/tree/cb6d561235303752e56c2b96b46da39eca6735e4/third_party/rustdesk-harmony-source)及[构建说明](https://github.com/llllliuke/ToRustDesk/blob/cb6d561235303752e56c2b96b46da39eca6735e4/docs/build-environment.md)见固定提交。核对 Git 原始文件时，两份补丁与该目录的 SHA256SUMS 一致。未从这些补丁重建 HAR。
+
 ## 2. 参考阅读的上游文件
 
 以下文件只在固定提交的参考副本中阅读，用于核对接口与行为，**没有复制进产品工程**。相对 `work/ToRustDesk-reference/entry/src/main/ets/`。
@@ -41,5 +43,5 @@ HAR 内的 `package/LICENSE` 声明为 MIT；其来源仓库 ToRustDesk 整体�
 
 ## 4. 其他
 
-- 应用图标与启动图标由 `tools/make_icons.py` 生成，不含第三方素材。
+- 当前应用图标与启动图标采用灵栖形象（提交 647041f）。以 AppScope 和 entry 的实际资源为准，发布前核实原始素材使用权。
 - 未使用芝麻远控或 Resk 的代码。

@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "灵栖远控入口模块"
+      "value": "共序远控入口模块"
     },
     {
       "name": "EntryAbility_desc",
@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "灵栖远控"
+      "value": "共序远控"
     }
   ]
 }

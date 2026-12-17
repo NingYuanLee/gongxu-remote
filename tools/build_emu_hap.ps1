@@ -190,7 +190,7 @@ Write-TextFile (Join-Path $stageProject 'entry\build-profile.json5') $entryProfi
 $rootPackageText = @"
 {
   "modelVersion": "$modelVersion",
-  "description": "灵栖远控 lingqiRemote 替身构建：不链接远控内核，仅用于本地模拟器。",
+  "description": "共序远控 lingqiRemote 替身构建：不链接远控内核，仅用于本地模拟器。",
   "author": "lingqi",
   "license": "AGPL-3.0",
   "dependencies": {

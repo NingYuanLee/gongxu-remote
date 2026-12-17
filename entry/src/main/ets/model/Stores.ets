@@ -6,6 +6,8 @@ import { DeviceRecord, ServerConfigData } from './Models';
 const STORE_NAME = 'lingqi_remote';
 const KEY_SERVER = 'server_config';
 const KEY_DEVICES = 'saved_devices';
+const KEY_PRIVACY_MODE = 'privacy_mode';
+const KEY_LOCK_ON_DISCONNECT = 'lock_on_disconnect';
 
 export class LocalStore {
   private store: preferences.Preferences | undefined = undefined;
@@ -18,6 +20,14 @@ export class LocalStore {
       this.store = undefined;
       return false;
     }
+  }
+
+  hasConsent(revision: string): boolean {
+    return this.readString('privacy_consent_revision') === revision;
+  }
+
+  acceptPolicy(revision: string): boolean {
+    return this.writeString('privacy_consent_revision', revision);
   }
 
   loadServer(): ServerConfigData {
@@ -79,6 +89,24 @@ export class LocalStore {
 
   saveDevices(devices: DeviceRecord[]): boolean {
     return this.writeString(KEY_DEVICES, JSON.stringify(devices));
+  }
+
+  loadPrivacyMode(): boolean {
+    const raw = this.readString(KEY_PRIVACY_MODE);
+    return raw.length === 0 ? true : raw === '1';
+  }
+
+  savePrivacyMode(on: boolean): boolean {
+    return this.writeString(KEY_PRIVACY_MODE, on ? '1' : '0');
+  }
+
+  loadLockOnDisconnect(): boolean {
+    const raw = this.readString(KEY_LOCK_ON_DISCONNECT);
+    return raw.length === 0 ? true : raw === '1';
+  }
+
+  saveLockOnDisconnect(on: boolean): boolean {
+    return this.writeString(KEY_LOCK_ON_DISCONNECT, on ? '1' : '0');
   }
 
   private readString(key: string): string {

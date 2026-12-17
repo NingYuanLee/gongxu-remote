@@ -58,7 +58,7 @@ function Reset-ToConnectPage {
     if ($joined -match '服务器已变更') { Tap '取消'; continue }
     if ($joined -match '连接已断开') { Tap '返回'; continue }
     if ($joined -match '收起' -or $joined -match '工具') { Tap '断开'; continue }
-    if ($joined -match '灵栖远控') { return }
+    if ($joined -match '共序远控') { return }
     if ($attempt -eq 0) { Start-App; continue }
     throw "无法识别当前界面，前 6 行：`n$((Get-Texts | Select-Object -First 6) -join "`n")"
   }

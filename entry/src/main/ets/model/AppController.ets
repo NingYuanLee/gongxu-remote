@@ -169,7 +169,12 @@ export class AppController {
   private inputWaitStartedAt: number = 0;
   private controlAllowed: boolean = true;
   private closing: boolean = false;
+  /** Owner preference: blank the peer's monitor while controlling it. Persisted locally. */
+  privacyMode: boolean = true;
+  /** Whether this session actually has privacy mode applied. */
   private privacyEnabled: boolean = false;
+  /** Owner preference: lock the peer when a session is closed. Persisted locally. */
+  lockOnDisconnect: boolean = true;
   private lastTarget: ParsedTarget | undefined = undefined;
   private lastMessage: string = '';
   private lastRenderRequestAt: number = 0;
@@ -218,6 +223,8 @@ export class AppController {
     }
     this.server = this.store.loadServer();
     this.devices = this.store.loadDevices();
+    this.privacyMode = this.store.loadPrivacyMode();
+    this.lockOnDisconnect = this.store.loadLockOnDisconnect();
     const init = this.adapter.init(context.filesDir, 'lingqiRemote');
     if (!init.ok) {
       this.initError = '远控内核初始化失败：' + init.message;
@@ -457,6 +464,11 @@ export class AppController {
   /** Blank the peer's monitor while controlling it; unsupported peers keep their screen on. */
   private applyPrivacyMode(): void {
     this.privacyEnabled = false;
+    if (!this.privacyMode) {
+      // Clear any privacy mode a previous, abnormally ended session may have left on the peer.
+      this.adapter.setPrivacyMode(false);
+      return;
+    }
     const result = this.adapter.setPrivacyMode(true);
     if (result.ok) {
       this.privacyEnabled = true;
@@ -465,8 +477,47 @@ export class AppController {
     this.notice('未能关闭被控端显示器：' + (result.message ?? '远端不支持'));
   }
 
+  /**
+   * Owner-facing privacy switch. Takes effect immediately on a live session and is
+   * remembered for the next one. Returns an error message for the UI, or an empty string.
+   */
+  setPrivacyMode(on: boolean): string {
+    this.privacyMode = on;
+    this.store.savePrivacyMode(on);
+    if (this.phase !== 'connected') {
+      return '';
+    }
+    if (on) {
+      if (this.privacyEnabled) {
+        return '';
+      }
+      const result = this.adapter.setPrivacyMode(true);
+      if (!result.ok) {
+        this.privacyMode = false;
+        this.store.savePrivacyMode(false);
+        return '未能关闭被控端显示器：' + (result.message ?? '远端不支持');
+      }
+      this.privacyEnabled = true;
+      return '';
+    }
+    if (!this.privacyEnabled) {
+      return '';
+    }
+    const result = this.adapter.setPrivacyMode(false);
+    if (!result.ok) {
+      return '未能恢复被控端显示器：' + (result.message ?? '远端不支持');
+    }
+    this.privacyEnabled = false;
+    return '';
+  }
+
+  setLockOnDisconnect(on: boolean): void {
+    this.lockOnDisconnect = on;
+    this.store.saveLockOnDisconnect(on);
+  }
+
   private lockAndRestoreRemote(lockRemote: boolean): void {
-    if (lockRemote) {
+    if (lockRemote && this.lockOnDisconnect) {
       const locked = this.adapter.lockScreen();
       if (!locked.ok) {
         this.notice('未能锁定被控端：' + (locked.message ?? '远端不支持'));
@@ -1162,6 +1213,7 @@ export class AppController {
     this.lastMessage = '';
     this.setPhase('connected', '已连接', '');
     this.applyPrivacyMode();
+    this.adapter.requestVideoFps(60);
     if (this.listener !== undefined) {
       this.listener.onSessionReady(info);
     }

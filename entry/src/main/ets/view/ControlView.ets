@@ -2,7 +2,8 @@ import type { DesktopTouch } from '../engine/InputTypes';
 import type { SideKeyId, SideKeySpec } from '../engine/SideKeys';
 import { stageOneKeys } from '../engine/SideKeys';
 import { image } from '@kit.ImageKit';
-import { KeyboardAvoidMode } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { FrameCallback, KeyboardAvoidMode } from '@kit.ArkUI';
 import { AppController } from '../model/AppController';
 import { Haptics } from '../model/Haptics';
 import { SessionInfo } from '../model/Models';
@@ -31,6 +32,19 @@ export class SurfaceController extends XComponentController {
     if (this.onDestroyed) {
       this.onDestroyed(surfaceId);
     }
+  }
+}
+
+class VideoFrameCallback extends FrameCallback {
+  private tick: () => void;
+
+  constructor(tick: () => void) {
+    super();
+    this.tick = tick;
+  }
+
+  onFrame(frameTimeInNano: number): void {
+    this.tick();
   }
 }
 
@@ -65,6 +79,9 @@ export struct ControlView {
   @State rightIconPressed: boolean = false;
   @State imeIconPressed: boolean = false;
   @State autoImeOnDoubleTap: boolean = true;
+  @State privacyOn: boolean = true;
+  @State privacyHint: string = '';
+  @State lockOnDisconnect: boolean = true;
   @State imeDebug: string = '';
   @State cursorW: number = 0;
   @State cursorH: number = 0;
@@ -78,6 +95,13 @@ export struct ControlView {
   private scrollWheelTouchId: number = -1;
   @State signalLevel: number = 0;
   private signalTimer: number = -1;
+  private videoCallback: VideoFrameCallback | undefined = undefined;
+  private frameCount: number = 0;
+  private sampleStart: number = 0;
+  private frameBusy: boolean = false;
+  private frameGeneration: number = 0;
+  @State videoFrame: image.PixelMap | undefined = undefined;
+
   @State cursorBitmap: image.PixelMap | undefined = undefined;
   @State cursorDrawWidth: number = 0;
   @State cursorDrawHeight: number = 0;
@@ -103,6 +127,8 @@ export struct ControlView {
     this.leftKeys = stageKeys.filter((spec: SideKeySpec): boolean => spec.column === 'left');
     this.rightKeys = stageKeys.filter((spec: SideKeySpec): boolean => spec.column === 'right');
     this.pointerRelative = this.controller.engine.getPointerMode() === 'relative';
+    this.privacyOn = this.controller.privacyMode;
+    this.lockOnDisconnect = this.controller.lockOnDisconnect;
     try {
       this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET);
     } catch (error) {
@@ -125,12 +151,80 @@ export struct ControlView {
       this.panY = panY;
     });
     this.sampleSignalState();
+    const context = this.getUIContext();
+    const callback = new VideoFrameCallback((): void => {
+      if (this.videoCallback !== callback) {
+        return;
+      }
+      context.postFrameCallback(callback);
+      this.readVideoFrame();
+    });
+    this.videoCallback = callback;
+    context.postFrameCallback(callback);
     this.signalTimer = setInterval((): void => {
       this.sampleSignalState();
     }, 1500);
   }
 
+  private clearVideoFrame(): void {
+    this.frameGeneration++;
+    this.frameCount = 0;
+    this.sampleStart = 0;
+    const old = this.videoFrame;
+    this.videoFrame = undefined;
+    old?.release();
+  }
+
+  private async readVideoFrame(): Promise<void> {
+    if (this.frameBusy || this.controller.phase !== 'connected') {
+      return;
+    }
+    const info = this.controller.session;
+    const width = info.remoteWidth;
+    const height = info.remoteHeight;
+    const bytes = this.controller.adapter.takeVideoFrame(info.display, width * height * 4);
+    if (!bytes) {
+      return;
+    }
+    const generation = this.frameGeneration;
+    const sessionId = this.controller.adapter.sessionId;
+    this.frameBusy = true;
+    try {
+      const frame = await image.createPixelMap(bytes.buffer, {
+        srcPixelFormat: image.PixelMapFormat.RGBA_8888,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        alphaType: image.AlphaType.OPAQUE,
+        size: { width: width, height: height }
+      });
+      if (generation !== this.frameGeneration || sessionId !== this.controller.adapter.sessionId) {
+        frame.release();
+        return;
+      }
+      const old = this.videoFrame;
+      this.videoFrame = frame;
+      const now = Date.now();
+      if (this.sampleStart === 0) {
+        this.sampleStart = now;
+      } else {
+        this.frameCount++;
+        const elapsed = now - this.sampleStart;
+        if (elapsed >= 5000) {
+          hilog.info(0x0001, 'LingqiRemote', 'RGBA updates/s=%{public}d', Math.round(this.frameCount * 1000 / elapsed));
+          this.frameCount = 0;
+          this.sampleStart = now;
+        }
+      }
+      old?.release();
+    } catch (error) {
+      // A later frame can recover without interrupting input.
+    } finally {
+      this.frameBusy = false;
+    }
+  }
+
   aboutToDisappear(): void {
+    this.videoCallback = undefined;
+    this.clearVideoFrame();
     if (this.signalTimer !== -1) {
       clearInterval(this.signalTimer);
       this.signalTimer = -1;
@@ -151,6 +245,7 @@ export struct ControlView {
 
   /** A fresh session (first connect or reconnect) owns a new surface binding. */
   onSessionChanged(): void {
+    this.clearVideoFrame();
     this.bindSurface();
   }
 
@@ -209,6 +304,16 @@ export struct ControlView {
             .height('100%')
             .scale({ x: this.zoom, y: this.zoom, centerX: '50%', centerY: '50%' })
             .translate({ x: this.panX, y: this.panY })
+
+          if (this.videoFrame !== undefined) {
+            Image(this.videoFrame)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+              .scale({ x: this.zoom, y: this.zoom, centerX: '50%', centerY: '50%' })
+              .translate({ x: this.panX, y: this.panY })
+              .hitTestBehavior(HitTestMode.None)
+          }
 
           // Touch layer: takes every desktop touch and feeds it to the engine.
           Column()
@@ -704,7 +809,7 @@ export struct ControlView {
             .borderRadius(10)
 
             Column({ space: 8 }) {
-              Text('显示与键盘')
+              Text('显示与操控')
                 .fontSize(12)
                 .fontColor('#9AA0A6')
                 .width('100%')
@@ -726,6 +831,62 @@ export struct ControlView {
               Text(this.autoImeOnDoubleTap
                 ? '双击输入框区域会弹出手机键盘'
                 : '双击输入框区域不会自动弹键盘，可用 ⌨ 键')
+                .fontSize(11)
+                .fontColor('#7F8489')
+                .width('100%')
+            }
+            .width('100%')
+            .padding(10)
+            .backgroundColor('#2B2D31')
+            .borderRadius(10)
+
+            Column({ space: 8 }) {
+              Text('隐私与安全')
+                .fontSize(12)
+                .fontColor('#9AA0A6')
+                .width('100%')
+              Row({ space: 8 }) {
+                Text('隐私模式')
+                  .fontSize(12)
+                  .fontColor('#C8CBD0')
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.privacyOn })
+                  .onChange((isOn: boolean) => {
+                    const error = this.controller.setPrivacyMode(isOn);
+                    this.privacyOn = this.controller.privacyMode;
+                    this.privacyHint = error;
+                  })
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .backgroundColor('#323438')
+              .borderRadius(8)
+              Text(this.privacyHint.length > 0
+                ? this.privacyHint
+                : (this.privacyOn
+                  ? '被控端显示器将保持黑屏，仅本机可看到画面'
+                  : '被控端显示器正常显示'))
+                .fontSize(11)
+                .fontColor(this.privacyHint.length > 0 ? '#FFDAD6' : '#7F8489')
+                .width('100%')
+              Row({ space: 8 }) {
+                Text('断开后锁屏')
+                  .fontSize(12)
+                  .fontColor('#C8CBD0')
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.lockOnDisconnect })
+                  .onChange((isOn: boolean) => {
+                    this.lockOnDisconnect = isOn;
+                    this.controller.setLockOnDisconnect(isOn);
+                  })
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .backgroundColor('#323438')
+              .borderRadius(8)
+              Text(this.lockOnDisconnect
+                ? '断开连接时锁定被控端屏幕'
+                : '断开连接时不锁定被控端')
                 .fontSize(11)
                 .fontColor('#7F8489')
                 .width('100%')

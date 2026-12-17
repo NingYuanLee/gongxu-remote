@@ -533,6 +533,24 @@ export function sessionSetSize(sessionId: string, display: number, width: number
   return reply(true, 'size', '');
 }
 
+export function runtimeGetSupportedPrivacyModeImpls(): string {
+  return '[]';
+}
+
+export function sessionSetCustomFps(sessionId: string, fps: number): string {
+  return reply(sessions.has(sessionId), 'fps', String(fps));
+}
+
+export function sessionNextRgba(sessionId: string, display: number): void {}
+
+export function sessionTakeRgbaFrame(sessionId: string, display: number): Uint8Array {
+  return new Uint8Array(0);
+}
+
+export function sessionGetRgbaSize(sessionId: string, display: number): number {
+  return 0;
+}
+
 export function sessionRefresh(sessionId: string, display: number): string {
   const session = sessions.get(sessionId);
   if (session === undefined) {

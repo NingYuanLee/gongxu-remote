@@ -1,17 +1,17 @@
-# 灵栖远控（lingqiRemote）
+# 共序远控（lingqiRemote）
 
 为手机双手办公设计的原生鸿蒙远程桌面主控端。首台目标设备：华为 Pura 80 Pro；被控端：Windows 11 + RustDesk 1.5.5。
 
-- 中文显示名：灵栖远控；英文显示名、工程名、目录名：`lingqiRemote`
-- 调试包名（临时）：`com.lingqi.lingqiremote`，正式包名另定
+- 中文显示名：共序远控；英文显示名、工程名、目录名：`lingqiRemote`
+- 正式包名：`com.lingqi.lingqiremote`，已在华为 HarmonyOS 开发者中心创建
 - 许可：AGPL-3.0，见 `LICENSE` 与 `NOTICE.md`
-- 状态：调试 HAP 已构建（**未签名**）、逻辑单测通过；尚未签名、尚未装机，B1–B5 与真机验收待测，见 `PROGRESS.md`
+- 状态：已有真机调试记录，0.1.0 Release APP 已构建，商店信息已保存为草稿。[上架说明](docs/AGC_SUBMISSION.md) · [商店文案](docs/STORE_LISTING.md) · [验证记录](PROGRESS.md)
 
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
-| `AppScope/` | 应用级配置与名称资源（中文「灵栖远控」，英文 `lingqiRemote`） |
+| `AppScope/` | 应用级配置与名称资源（中文「共序远控」，英文 `lingqiRemote`） |
 | `entry/src/main/ets/engine/` | 交互引擎：触点分流、修饰键、右键模式、缩放平移。纯 TypeScript，可在 Node 下单测 |
 | `entry/src/main/ets/util/` | 目标解析（ID / IPv4）与服务器地址、公钥校验 |
 | `entry/src/main/ets/adapter/` | 远控适配层，唯一接触 `rustdesk-ohrs` HAR 的模块 |

@@ -14,6 +14,7 @@ import {
   runtimeInit,
   runtimeSetServerConfig,
   runtimeGetDefaultPrivacyModeImpl,
+  runtimeGetSupportedPrivacyModeImpls,
   sessionAdd,
   sessionBindSurface,
   sessionClose,
@@ -24,8 +25,12 @@ import {
   sessionPollEvents,
   sessionRefresh,
   sessionGetRenderStats,
+  sessionGetRgbaSize,
   sessionSend2fa,
   sessionSendMouse,
+  sessionNextRgba,
+  sessionTakeRgbaFrame,
+  sessionSetCustomFps,
   sessionSetShowRemoteCursor,
   sessionSetSize,
   sessionStart,
@@ -248,17 +253,72 @@ export class RustDeskAdapter implements InputSink {
       const missing: ActionResponse = { ok: false, action: 'privacy', message: '会话不存在' };
       return missing;
     }
+    const impl = this.resolvePrivacyImpl();
+    if (impl.length === 0) {
+      const unsupported: ActionResponse = { ok: false, action: 'privacy', message: '远端未报告可用的隐私模式实现' };
+      return unsupported;
+    }
+    hilog.info(DOMAIN, TAG, 'privacy impl=%{public}s on=%{public}s', impl, on);
+    return this.parse((): string => sessionTogglePrivacyMode(this.activeSessionId, impl, on));
+  }
+
+  /** Local default impl first; otherwise the first impl the peer advertised for this session. */
+  private resolvePrivacyImpl(): string {
     let impl = '';
     try {
-      impl = runtimeGetDefaultPrivacyModeImpl();
+      impl = runtimeGetDefaultPrivacyModeImpl().trim();
     } catch (error) {
       impl = '';
     }
-    if (impl.length === 0) {
-      const unsupported: ActionResponse = { ok: false, action: 'privacy', message: '内核未提供隐私模式实现' };
-      return unsupported;
+    if (impl.length > 0) {
+      return impl;
     }
-    return this.parse((): string => sessionTogglePrivacyMode(this.activeSessionId, impl, on));
+    let raw = '';
+    try {
+      raw = runtimeGetSupportedPrivacyModeImpls();
+    } catch (error) {
+      raw = '';
+    }
+    const supported = this.parseStringList(raw);
+    hilog.info(DOMAIN, TAG, 'privacy supported impls=%{public}s', supported.join(','));
+    if (supported.length > 0) {
+      return supported[0];
+    }
+    // The peer always falls back to its own default implementation when a key is unknown,
+    // so a known Windows key is enough to reach a peer that did not advertise a list.
+    return 'privacy_mode_impl_mag';
+  }
+
+  private parseStringList(raw: string): string[] {
+    const result: string[] = [];
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return result;
+    }
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as string[];
+        if (Array.isArray(parsed)) {
+          for (let index = 0; index < parsed.length; index++) {
+            const item = parsed[index];
+            if (typeof item === 'string' && item.trim().length > 0) {
+              result.push(item.trim());
+            }
+          }
+        }
+      } catch (error) {
+        return result;
+      }
+      return result;
+    }
+    const parts = trimmed.split(',');
+    for (let index = 0; index < parts.length; index++) {
+      const item = parts[index].trim();
+      if (item.length > 0) {
+        result.push(item);
+      }
+    }
+    return result;
   }
 
   bindSurface(display: number, surfaceId: string): ActionResponse {
@@ -271,6 +331,38 @@ export class RustDeskAdapter implements InputSink {
 
   refresh(display: number): ActionResponse {
     return this.parse((): string => sessionRefresh(this.activeSessionId, display));
+  }
+
+  requestVideoFps(fps: number): void {
+    const response = this.parse((): string => sessionSetCustomFps(this.activeSessionId, fps));
+    hilog.info(DOMAIN, TAG, 'video target=%{public}d accepted=%{public}s', fps, response.ok ? 'yes' : 'no');
+  }
+
+  /** Software video transport holds its slot until the consumer acknowledges the frame. */
+  takeVideoFrame(display: number, expectedBytes: number): Uint8Array | undefined {
+    const id = this.activeSessionId;
+    if (!id) {
+      return undefined;
+    }
+    try {
+      const size = sessionGetRgbaSize(id, display);
+      if (size <= 0) {
+        return undefined;
+      }
+      try {
+        if (size === expectedBytes) {
+          const frame = sessionTakeRgbaFrame(id, display);
+          if (frame.byteLength === size) {
+            return frame;
+          }
+        }
+      } finally {
+        sessionNextRgba(id, display);
+      }
+    } catch (error) {
+      return undefined;
+    }
+    return undefined;
   }
 
   /** Raw kernel render statistics JSON (latency/fps), or an empty string when unavailable. */

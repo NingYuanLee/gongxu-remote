@@ -3,6 +3,8 @@ import { window } from '@kit.ArkUI';
 import { AppController, AppListener, AppPhase } from '../model/AppController';
 import { DeviceRecord, ServerConfigData, SessionInfo } from '../model/Models';
 import { ControlView } from '../view/ControlView';
+import { LocalStore } from '../model/Stores';
+import { POLICY_REVISION, POLICY_TEXT } from '../model/PrivacyPolicy';
 import { ManageView } from '../view/ManageView';
 
 /** Root page: the management page (connect / settings) and the full-screen control page. */
@@ -19,6 +21,10 @@ struct Index {
   @State needsSettings: boolean = false;
   @State devices: DeviceRecord[] = [];
   @State onlineIds: string[] = [];
+  @State private accepted: boolean = false;
+  @State private readingPolicy: boolean = false;
+  @State private privacyError: string = '';
+  private consentStore: LocalStore = new LocalStore();
   private presenceTimer: number = -1;
   @State server: ServerConfigData = new ServerConfigData();
   @State session: SessionInfo = new SessionInfo();
@@ -145,6 +151,37 @@ struct Index {
   };
 
   aboutToAppear(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context !== undefined && this.consentStore.open(context) &&
+      this.consentStore.hasConsent(POLICY_REVISION)) {
+      this.startRemote();
+    }
+  }
+
+  private acceptPrivacy(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined || !this.consentStore.open(context) ||
+      !this.consentStore.acceptPolicy(POLICY_REVISION)) {
+      this.privacyError = '无法保存选择，请检查手机存储空间后重试。';
+      return;
+    }
+    this.startRemote();
+  }
+
+  private declinePrivacy(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (context !== undefined) {
+      context.terminateSelf().catch((): void => {
+        this.privacyError = '未启用远控服务。请用系统返回键退出。';
+      });
+    }
+  }
+
+  private startRemote(): void {
+    if (this.accepted) {
+      return;
+    }
+    this.accepted = true;
     this.controller.attach(this.listener);
     const context = this.getUIContext().getHostContext();
     if (context !== undefined) {
@@ -198,6 +235,10 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    if (!this.accepted) {
+      return;
+    }
+    this.accepted = false;
     if (this.presenceTimer !== -1) {
       clearInterval(this.presenceTimer);
       this.presenceTimer = -1;
@@ -208,10 +249,19 @@ struct Index {
   }
 
   onPageHide(): void {
-    this.controller.onBackground();
+    if (this.accepted) {
+      this.controller.onBackground();
+    }
   }
 
   onBackPress(): boolean {
+    if (this.readingPolicy) {
+      this.readingPolicy = false;
+      return true;
+    }
+    if (!this.accepted) {
+      return false;
+    }
     if (this.passwordVisible) {
       this.passwordVisible = false;
       this.passwordInput = '';
@@ -253,9 +303,56 @@ struct Index {
     return false;
   }
 
+  @Builder
+  privacyPrompt() {
+    Column({ space: 16 }) {
+      Text('欢迎使用共序远控')
+        .fontSize(21).fontWeight(FontWeight.Bold).fontColor('#17233C')
+      Scroll() {
+        Column({ space: 10 }) {
+          Text('使用前，请阅读《隐私政策》。仅连接你本人拥有或已获授权的电脑。')
+            .width('100%').fontSize(16).fontColor('#25334B')
+          Text('连接时，RustDesk 组件会与指定的电脑或服务器交换连接信息，传输远程画面、键鼠操作和输入内容。连接设置和保存的设备留在本机，勾选记住密码后组件可保存凭据。振动用于操作反馈。')
+            .width('100%').fontSize(15).fontColor('#40516B')
+          Button('查看《隐私政策》')
+            .fontSize(16).fontColor('#204FBF').backgroundColor('#EFF4FF')
+            .onClick(() => { this.readingPolicy = true; })
+          if (this.privacyError.length > 0) {
+            Text(this.privacyError).fontColor('#B3261E').fontSize(14)
+          }
+        }.width('100%')
+      }.constraintSize({ maxHeight: '65%' })
+      Row({ space: 12 }) {
+        Button('不同意并退出').layoutWeight(1).height(46).fontSize(15)
+          .backgroundColor('#EBEFF5').fontColor('#26364D')
+          .onClick(() => { this.declinePrivacy(); })
+        Button('同意并继续').layoutWeight(1).height(46).fontSize(15)
+          .backgroundColor('#2A5BD7').fontColor(Color.White)
+          .onClick(() => { this.acceptPrivacy(); })
+      }.width('100%')
+    }
+    .padding(20).width('92%').constraintSize({ maxWidth: 460, maxHeight: '95%' })
+    .borderRadius(22).backgroundColor(Color.White)
+  }
+
+  @Builder
+  policyPage() {
+    Column({ space: 12 }) {
+      Text('共序远控 隐私政策').fontSize(20).fontWeight(FontWeight.Bold).fontColor('#17233C')
+      Scroll() {
+        Text(POLICY_TEXT).fontSize(16).lineHeight(26).fontColor('#25334B').width('100%')
+      }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+      Button('返回').height(44).width('100%').backgroundColor('#2A5BD7')
+        .onClick(() => { this.readingPolicy = false; })
+    }.padding(20).width('100%').height('100%').backgroundColor(Color.White)
+  }
+
   build() {
     Stack() {
-      if (this.screen === 'control') {
+      if (!this.accepted) {
+        Column().width('100%').height('100%').backgroundColor('#384760')
+        this.privacyPrompt()
+      } else if (this.screen === 'control') {
         ControlView({
           session: this.session,
           controlAllowed: this.controlAllowed,
@@ -278,6 +375,7 @@ struct Index {
         })
       } else {
         ManageView({
+          onPrivacy: (): void => { this.readingPolicy = true; },
           devices: this.devices,
           onlineIds: this.onlineIds,
           server: this.server,
@@ -331,6 +429,9 @@ struct Index {
       }
       if (this.saveVisible) {
         this.savePanel()
+      }
+      if (this.readingPolicy) {
+        this.policyPage()
       }
     }
     .width('100%')
@@ -585,7 +686,9 @@ struct Index {
           .fontSize(16)
           .fontColor('#1F2329')
           .width('100%')
-        Text('断开后会被控端锁屏并返回「连接」，已保存的设备保留。')
+        Text(this.controller.lockOnDisconnect
+          ? '断开后会被控端锁屏并返回「连接」，已保存的设备保留。'
+          : '断开后会返回「连接」，已保存的设备保留。')
           .fontSize(13)
           .fontColor('#5F6368')
           .width('100%')

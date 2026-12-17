@@ -26,6 +26,7 @@ export struct ManageView {
   @State renameInput: string = '';
   onConnect: (raw: string, saved?: DeviceRecord) => void = (raw: string, saved?: DeviceRecord): void => {
   };
+  onPrivacy: () => void = (): void => {};
   onCancel: () => void = (): void => {
   };
   onShowPassword: () => void = (): void => {
@@ -48,10 +49,13 @@ export struct ManageView {
     Stack() {
       Column() {
         Row() {
-          Text('灵栖远控')
+          Text('共序远控')
             .fontSize(20)
             .fontWeight(FontWeight.Medium)
             .fontColor('#1F2329')
+          Blank()
+          Button('隐私政策').height(36).fontSize(14).fontColor('#204FBF')
+            .backgroundColor('#EBF0FB').onClick(() => { this.onPrivacy(); })
         }
         .width('100%')
         .padding({ left: 20, right: 20, top: 16, bottom: 10 })
